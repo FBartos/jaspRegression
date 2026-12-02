@@ -277,12 +277,12 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
   D1 = list(symbol = "\u2020", label = "D1 pooled Wald test"),
   D2 = list(symbol = "\u2021", label = "D2 pooled test statistics"),
   D3 = list(symbol = "\u00a7", label = "D3 pooled likelihood-ratio test"),
-  Rubin = list(symbol = "<sup>R</sup>",
+  Rubin = list(symbol = "&thinsp;<sup>R</sup>",
                label = "Rubin's rules with Barnard-Rubin degrees of freedom (one-df F tests, when present, use the squared pooled t)"),
-  fisherZ = list(symbol = "<sup>z</sup>", label = "Fisher z pooling"),
-  meanPoint = list(symbol = "<sup>M</sup>", label = "Arithmetic mean of completed-data values"),
-  rmsPoint = list(symbol = "<sup>V</sup>", label = "Root mean square across imputations"),
-  commonValue = list(symbol = "<sup>C</sup>", label = "Common value across all imputations")
+  fisherZ = list(symbol = "&thinsp;<sup>z</sup>", label = "Fisher z pooling"),
+  meanPoint = list(symbol = "&thinsp;<sup>M</sup>", label = "Arithmetic mean of completed-data values"),
+  rmsPoint = list(symbol = "&thinsp;<sup>V</sup>", label = "Root mean square across imputations"),
+  commonValue = list(symbol = "&thinsp;<sup>C</sup>", label = "Common value across all imputations")
 )
 
 .jaspPoolingMethod <- function(job, values, row) {

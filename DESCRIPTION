@@ -33,6 +33,11 @@ Imports:
   Rcpp,
   statmod,
   VGAM
+Suggests:
+  jaspTools (>= 0.21.0),
+  mice (>= 3.19.0),
+  mitml,
+  testthat
 Remotes:
   AlexanderLyNL/bstats,
   jasp-stats/jaspAnova,

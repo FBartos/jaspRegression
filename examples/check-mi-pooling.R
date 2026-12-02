@@ -9,7 +9,7 @@ runExample <- function(file) {
 # Check every displayed inferential quantity at its original precision.
 checkCoefficients <- function(jasp, model, fits) {
   expected <- summary(mice::pool(fits), conf.int = TRUE)
-  actual <- subset(jasp$coefficients, modelId == model)
+  actual <- jasp$coefficients[jasp$coefficients$modelId == model, ]
   expect_setequal(actual$termId, as.character(expected$term))
   actual <- actual[match(expected$term, actual$termId), ]
   for (field in names(columns))
@@ -57,5 +57,33 @@ runs[[1]]$results$modelContainer$collection <- tables
 expect_equal(poolTables(runs), cholesterol$jasp)
 runs[[1]]$results$modelContainer$collection$modelContainer_miCoefficients$data[[1]] <- NULL
 expect_error(poolTables(runs), "Imputation 1")
+
+# Losing the test table rows in every imputation must also be detected.
+lostTests <- lapply(cholesterol$jaspResults, function(run) {
+  run$results$modelContainer$collection$modelContainer_miHypotheses$data <- list()
+  run
+})
+expect_error(poolTables(lostTests), "hypothes")
+
+# With two identical imputations the finite-df age-block D1 reference is undefined.
+expect_error(poolTables(rep(cholesterol$jaspResults[1], 2)), "Finite-df D1 is undefined")
+identicalRuns <- poolTables(rep(cholesterol$jaspResults[1], 6))
+expect_true(all(is.finite(identicalRuns$overall$F)))
+
+# Changing BMI units by a factor of a billion must preserve its joint tests.
+scaledRuns <- vector("list", 5)
+for (i in seq_along(scaledRuns)) {
+  dat <- mice::complete(cholesterol$imp, i)
+  dat$bmi <- dat$bmi * 1e9
+  scaledRuns[[i]] <- runAnalysisSyntax(
+    jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
+                     modelTerms = cholesterol$models, miPooling = TRUE),
+    view = FALSE, quiet = TRUE
+  )[c("status", "results")]
+}
+original <- poolTables(cholesterol$jaspResults[seq_along(scaledRuns)])
+rescaled <- poolTables(scaledRuns)
+expect_equal(rescaled$overall, original$overall, tolerance = 1e-10)
+expect_equal(rescaled$blockChange, original$blockChange, tolerance = 1e-10)
 
 cat("Both examples and all table-pooling checks passed.\n")

@@ -1,7 +1,9 @@
-# Pool serialized JASP results from the same analysis on completed datasets.
-# Supply the result objects read with jsonlite::fromJSON(simplifyVector = FALSE),
-# or the original JSON strings or file paths. The version 1 schema supports
-# scalar unstandardized coefficients and joint tests against a zero vector.
+# Pool JASP syntax output from the same analysis on completed datasets.
+# Supply the result envelopes (status and results tables) returned by
+# jaspTools::runAnalysisSyntax(), or the original JASP JSON strings or file paths.
+# Parse JSON lists with simplifyVector = FALSE. Analysis state is unused.
+# The version 1 schema supports unstandardized coefficients and joint tests
+# against zero. Finite-df D1 can be undefined with few imputations.
 poolJaspResults <- function(results, conf.level = 0.95) {
   if (!is.list(results) || length(results) < 2L)
     stop("Supply at least two completed JASP analyses.", call. = FALSE)
@@ -85,18 +87,21 @@ poolJaspResults <- function(results, conf.level = 0.95) {
 }
 
 .poolJaspD1 <- function(q, u, completeDf, hypothesisId) {
-  # For identical estimates the finite-df D1 formula has a removable
-  # singularity when k * (m - 1) is 2 or 4.
-  if (all(q == q[, 1L])) {
-    qbar <- q[, 1L]
-    ubar <- apply(u, c(1L, 2L), mean)
-    return(list(F = drop(crossprod(qbar, solve(ubar, qbar))) / nrow(q),
-                v = completeDf * (completeDf + 1) / (completeDf + 3)))
-  }
+  # Apply the same change of units to every imputation and the zero null.
+  # D1 is invariant to this rescaling. It keeps the solves well scaled.
+  scale <- sqrt(diag(apply(u, c(1L, 2L), mean)))
+  q <- q / scale
+  u <- .scaleJaspCovariance(u, scale)
+  # The numerical kernel used by mice::D1; testConstraints() differentiates even identity constraints.
   d1 <- utils::getFromNamespace(".D1", "mitml")(Qhat = q, Uhat = u, df.com = completeDf)
   if (!is.finite(d1$F) || d1$F < 0 || !is.finite(d1$v) || d1$v <= 0)
-    stop("Finite-df D1 is undefined for hypothesis ", hypothesisId, ".", call. = FALSE)
+    stop("Finite-df D1 is undefined for hypothesis ", hypothesisId, " with ",
+         nrow(q), " coefficients and ", ncol(q), " imputations.", call. = FALSE)
   list(F = drop(d1$F), v = d1$v)
+}
+
+.scaleJaspCovariance <- function(covariance, scale) {
+  sweep(sweep(covariance, 1L, scale, "/"), 2L, scale, "/")
 }
 
 .readJaspPoolingData <- function(result) {
@@ -125,8 +130,8 @@ poolJaspResults <- function(results, conf.level = 0.95) {
       vapply(table$data, `[[`, types[[field]], field, USE.NAMES = FALSE)
     }) |> stats::setNames(names(types)))
   }
-  models <- readRows("miModels", c("analysis", "modelId", "model", "scale", "specification"),
-                     c("schemaVersion", "modelOrder", "completeDf"))
+  models <- readRows("miModels", c("analysis", "modelId", "model", "scale", "specification", "hypothesisIds"),
+                     c("schemaVersion", "modelOrder", "completeDf", "coefficientCount"))
   terms <- readRows("miCoefficients", c("modelId", "termId", "name"), c("termOrder", "estimate", "stdError"))
   covariance <- readRows("miCovariance", c("modelId", "rowTermId", "columnTermId"), "covariance")
   tests <- readRows("miHypotheses", c("hypothesisId", "role", "modelId", "referenceModelId", "termIds"),
@@ -145,7 +150,8 @@ poolJaspResults <- function(results, conf.level = 0.95) {
     coefs <- terms[terms$modelId == id, ]
     coefs <- coefs[order(coefs$termOrder), ]
     ids <- coefs$termId
-    if (!length(ids) || anyDuplicated(ids) || anyDuplicated(coefs$termOrder) ||
+    if (!length(ids) || length(ids) != models[id, "coefficientCount"] ||
+        anyDuplicated(ids) || anyDuplicated(coefs$termOrder) ||
         !all(is.finite(coefs$estimate) & is.finite(coefs$stdError) & coefs$stdError > 0))
       stop("Missing, duplicated, or unestimable coefficients for model ", id, ".")
     cov <- covariance[covariance$modelId == id, ]
@@ -155,15 +161,23 @@ poolJaspResults <- function(results, conf.level = 0.95) {
       stop("Incomplete or invalid covariance for model ", id, ".")
     within <- matrix(NA_real_, length(ids), length(ids), dimnames = list(ids, ids))
     within[index] <- cov$covariance
-    if (!isTRUE(all.equal(unname(diag(within)), coefs$stdError^2)) || !isSymmetric(within) ||
-        inherits(try(chol(within), silent = TRUE), "try-error"))
+    if (any(diag(within) <= 0) || any(abs(sqrt(diag(within)) / coefs$stdError - 1) > sqrt(.Machine$double.eps)))
+      stop("Coefficient variances do not match standard errors for model ", id, ".")
+    correlation <- .scaleJaspCovariance(within, coefs$stdError)
+    if (!isSymmetric(correlation) || inherits(try(chol(correlation), silent = TRUE), "try-error"))
       stop("Invalid coefficient covariance matrix for model ", id, ".")
+    expected <- jsonlite::parse_json(models[id, "hypothesisIds"], simplifyVector = TRUE)
+    if (!identical(sort(as.character(expected)), sort(tests$hypothesisId[tests$modelId == id])))
+      stop("Missing or unexpected hypothesis identifiers for model ", id, ".")
     list(label = models[id, "model"], completeDf = models[id, "completeDf"],
          coefficients = coefs, covariance = within)
   }) |> stats::setNames(models$modelId)
 
+  blockTests <- tests$role == "blockChange"
+  previousIds <- c("", head(models$modelId, -1L))[match(tests$modelId[blockTests], models$modelId)]
   if (anyDuplicated(tests$hypothesisId) || !all(tests$role %in% c("overall", "blockChange")) ||
-      !all(tests$referenceModelId %in% c("", models$modelId)))
+      !all(tests$referenceModelId[!blockTests] == "") ||
+      !all(nzchar(previousIds) & tests$referenceModelId[blockTests] == previousIds))
     stop("Invalid model hypothesis identifiers.")
   tests <- tests[order(match(tests$modelId, models$modelId), tests$role, tests$hypothesisId), ]
   rownames(tests) <- tests$hypothesisId

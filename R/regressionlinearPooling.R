@@ -15,8 +15,7 @@
   models <- coefficients <- covariance <- vector("list", length(model))
   hypotheses <- data.frame(
     hypothesisId = character(), role = character(), modelId = character(),
-    referenceModelId = character(), termIds = character(), df1 = integer(),
-    df2 = integer(), F = numeric(), p = numeric()
+    referenceModelId = character(), termIds = character(), df1 = integer(), df2 = integer()
   )
 
   previousIds <- character()
@@ -36,7 +35,7 @@
     models[[i]] <- data.frame(
       schemaVersion = 1L, analysis = "RegressionLinear", modelId = ids[i],
       model = model[[i]]$title, modelOrder = model[[i]]$number,
-      scale = "unstandardized", completeDf = df,
+      scale = "unstandardized", completeDf = df, coefficientCount = length(termIds),
       specification = .linregPoolingSpecification(fit, options)
     )
     labels <- decodeColNames(.linregMakePrettyNames(fit))
@@ -52,13 +51,10 @@
     )
 
     appendTest <- function(role, tested, referenceId = "") {
-      q <- estimates[match(tested, termIds)]
-      k <- length(q)
-      f <- drop(crossprod(q, solve(within[tested, tested, drop = FALSE], q))) / k
       data.frame(
         hypothesisId = paste(ids[i], role, sep = ":"), role = role, modelId = ids[i],
         referenceModelId = referenceId, termIds = as.character(jsonlite::toJSON(tested)),
-        df1 = k, df2 = df, F = f, p = stats::pf(f, k, df, lower.tail = FALSE)
+        df1 = length(tested), df2 = df
       )
     }
 
@@ -78,6 +74,7 @@
       if (length(added))
         hypotheses <- rbind(hypotheses, appendTest("blockChange", added, ids[i - 1L]))
     }
+    models[[i]]$hypothesisIds <- as.character(jsonlite::toJSON(hypotheses$hypothesisId[hypotheses$modelId == ids[i]]))
     previousIds <- termIds
     previousDesign <- design
   }

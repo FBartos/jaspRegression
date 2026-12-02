@@ -42,7 +42,22 @@ checkCoefficients(cholesterol$jasp, "model0", cholesterol$reduced)
 checkCoefficients(cholesterol$jasp, "model1", cholesterol$full)
 checkTest(subset(cholesterol$jasp$overall, modelId == "model0"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
 checkTest(subset(cholesterol$jasp$overall, modelId == "model1"), mice::D1(cholesterol$full)$result[1, 1:4], "D1")
-checkTest(cholesterol$jasp$blockChange, mice::D1(cholesterol$full, cholesterol$reduced)$result[1, 1:4], "D1")
+checkTest(subset(cholesterol$jasp$blockChange, modelId == "model0"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
+checkTest(subset(cholesterol$jasp$blockChange, modelId == "model1"), mice::D1(cholesterol$full, cholesterol$reduced)$result[1, 1:4], "D1")
+
+# The pooled report puts the numbers back in the existing regression cells.
+native <- cholesterol$pooledAnalysis$results$modelContainer$collection
+expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable")))
+containsMi <- function(row) any(startsWith(names(row), ".mi"))
+for (table in native)
+  expect_false(any(vapply(table$data, containsMi, FALSE)))
+coefRows <- native$modelContainer_coeffTable$data
+expect_equal(vapply(coefRows, `[[`, 0, "unstandCoeff"), cholesterol$jasp$coefficients$unstandCoeff, tolerance = 1e-10)
+expect_equal(vapply(coefRows, `[[`, 0, "lower"), cholesterol$jasp$coefficients$lower, tolerance = 1e-10)
+expect_equal(vapply(native$modelContainer_summaryTable$data, `[[`, 0, "Fc"), cholesterol$jasp$blockChange$F, tolerance = 1e-10)
+expect_equal(native$modelContainer_anovaTable$data[[5]]$df, cholesterol$jasp$overall$df2[2], tolerance = 1e-10)
+expect_null(native$modelContainer_summaryTable$data[[2]]$R2)
+expect_null(coefRows[[2]]$standCoeff)
 
 # Pool from a disk round trip, match by key after reordering, and reject a lost term.
 runs <- cholesterol$jaspResults
@@ -52,16 +67,18 @@ poolTables <- cholesterol$poolJaspResults
 expect_equal(poolTables(readRDS(path)), cholesterol$jasp)
 unlink(path)
 tables <- runs[[1]]$results$modelContainer$collection
-for (id in grep("_mi", names(tables), value = TRUE))
+for (id in names(tables))
   tables[[id]]$data <- rev(tables[[id]]$data)
 runs[[1]]$results$modelContainer$collection <- tables
 expect_equal(poolTables(runs), cholesterol$jasp)
-runs[[1]]$results$modelContainer$collection$modelContainer_miCoefficients$data[[1]] <- NULL
+runs[[1]]$results$modelContainer$collection$modelContainer_coeffTable$data[[2]] <- NULL
 expect_error(poolTables(runs), "Imputation 1")
 
-# Losing the test table rows in every imputation must also be detected.
+# Losing the last model's ANOVA test in every imputation must also be detected.
 lostTests <- lapply(cholesterol$jaspResults, function(run) {
-  run$results$modelContainer$collection$modelContainer_miHypotheses$data <- list()
+  rows <- run$results$modelContainer$collection$modelContainer_anovaTable$data
+  run$results$modelContainer$collection$modelContainer_anovaTable$data <- Filter(
+    function(row) !(row$.miRole == "overall" && row$.miModelId == "model1"), rows)
   run
 })
 expect_error(poolTables(lostTests), "key|hypothes")
@@ -100,6 +117,7 @@ expect_equal(poolTables(rawResults), original, tolerance = 1e-10)
 # Exercise discovery on a native descriptive-statistics table with custom columns.
 means <- runExample("mi-means.R")
 expect_named(means$poolJaspResults(means$runs), "pooledMeans")
+expect_equal(vapply(means$pooledAnalysis$results$descriptives$data, `[[`, 0, "average"), means$reference$mean, tolerance = 1e-10)
 expect_equal(means$pooled[names(means$reference)], means$reference, tolerance = 1e-10,
              ignore_attr = TRUE)
 meanRuns <- lapply(means$runs, jsonlite::fromJSON, simplifyVector = FALSE)
@@ -107,14 +125,13 @@ renamed <- lapply(meanRuns, function(run) {
   table <- run$results$descriptives
   # An unannotated lookalike contains an obviously wrong value.
   run$results$descriptives$data[[1]]$average <- 1e6
-  # Move both the real table and its metadata; bind a differently named SE.
+  run$results$descriptives$data <- lapply(run$results$descriptives$data, function(row) {
+    row$.miPooling <- NULL
+    row
+  })
+  # The descriptor moves with the table and binds a differently named SE.
   table$name <- "anotherPhysicalName"
-  manifest <- run$results$poolingInstructions
-  manifest$name <- "analysisMetadata"
-  manifest$data[[1]]$sourceTable <- table$name
-  manifest$data[[1]]$descriptor <- sub("samplingSE", "uncertainty", manifest$data[[1]]$descriptor, fixed = TRUE)
-  run$results$poolingInstructions <- NULL
-  run$results$analysisMetadata <- manifest
+  table$data[[1]]$.miPooling <- gsub("samplingSE", "uncertainty", table$data[[1]]$.miPooling, fixed = TRUE)
   for (j in seq_along(table$schema$fields))
     if (table$schema$fields[[j]]$name == "samplingSE")
       table$schema$fields[[j]]$name <- "uncertainty"
@@ -131,16 +148,14 @@ wrongUnits[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
 expect_error(poolTables(wrongUnits), "carried|estimands")
 differentLabel <- meanRuns
 for (i in seq_along(differentLabel)) {
-  binding <- differentLabel[[i]]$results$poolingInstructions$data[[1]]
-  binding$descriptor <- sub('"identity":["unit"]', '"identity":[]', binding$descriptor, fixed = TRUE)
-  differentLabel[[i]]$results$poolingInstructions$data[[1]] <- binding
+  descriptor <- differentLabel[[i]]$results$descriptives$data[[1]]$.miPooling
+  differentLabel[[i]]$results$descriptives$data[[1]]$.miPooling <- sub('"identity":["unit"]', '"identity":[]', descriptor, fixed = TRUE)
 }
 differentLabel[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
 expect_error(poolTables(differentLabel), "carried")
 unknownRule <- meanRuns
-binding <- unknownRule[[2]]$results$poolingInstructions$data[[1]]
-binding$descriptor <- sub("rubinScalar", "averagePValues", binding$descriptor, fixed = TRUE)
-unknownRule[[2]]$results$poolingInstructions$data[[1]] <- binding
+descriptor <- unknownRule[[2]]$results$descriptives$data[[1]]$.miPooling
+unknownRule[[2]]$results$descriptives$data[[1]]$.miPooling <- sub("rubinScalar", "averagePValues", descriptor, fixed = TRUE)
 expect_error(poolTables(unknownRule), "Unsupported pooling rule")
 missingColumn <- meanRuns
 missingColumn[[1]]$results$descriptives$data[[1]]$samplingSE <- NULL
@@ -153,11 +168,10 @@ missingRows <- lapply(meanRuns, function(run) {
   run$results$descriptives$data <- NULL
   run
 })
-expect_error(poolTables(missingRows), "source data")
+expect_error(poolTables(missingRows), "pooling metadata")
 misspelled <- meanRuns
-binding <- misspelled[[1]]$results$poolingInstructions$data[[1]]
-binding$descriptor <- sub('"outputs"', '"outputss"', binding$descriptor, fixed = TRUE)
-misspelled[[1]]$results$poolingInstructions$data[[1]] <- binding
+descriptor <- misspelled[[1]]$results$descriptives$data[[1]]$.miPooling
+misspelled[[1]]$results$descriptives$data[[1]]$.miPooling <- sub('"outputs"', '"outputss"', descriptor, fixed = TRUE)
 expect_error(poolTables(misspelled), "metadata")
 tinyUnits <- lapply(meanRuns, function(run) {
   run$results$descriptives$data <- lapply(run$results$descriptives$data, function(row) {

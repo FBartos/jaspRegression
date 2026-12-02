@@ -1,4 +1,7 @@
 # Run from the jaspRegression checkout. Restore the analysis and example dependencies.
+# jaspTools writes HTML containing Unicode model labels and mathematical symbols.
+if (.Platform$OS.type == "windows" && !l10n_info()[["UTF-8"]])
+  Sys.setlocale("LC_CTYPE", ".UTF-8")
 if (!identical(Sys.getenv("RENV_PROJECT"), normalizePath(".", winslash = "/")))
   source("renv/activate.R")
 
@@ -13,7 +16,13 @@ if (!jaspTools:::.isSetupComplete())
   jaspTools::setupJaspTools(pathJaspDesktop = NULL, installJaspModules = FALSE,
                             installJaspCorePkgs = FALSE, jaspVersion = "development")
 
-# The syntax runner installs and runs the module in this checkout.
+# Install the checkout in this session's library. Another Windows R session
+# may already have the project library's jaspRegression DLL open.
+local({
+  moduleLibrary <- file.path(tempdir(), "jasp-mi-module")
+  dir.create(moduleLibrary, showWarnings = FALSE)
+  .libPaths(c(moduleLibrary, .libPaths()))
+})
 library(jaspTools)
 jaspTools::setPkgOption("module.dirs", normalizePath("."))
 jaspTools::setPkgOption("reinstall.modules", TRUE)

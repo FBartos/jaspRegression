@@ -2,7 +2,7 @@
 # Supply the result envelopes (status and results tables) returned by
 # jaspTools::runAnalysisSyntax(), or the original JASP JSON strings or file paths.
 # Parse JSON lists with simplifyVector = FALSE. Analysis state is unused.
-# A version 2 manifest table declares each output, its inputs, and its pooling rule.
+# A hidden .miPooling field binds each annotated table to its pooling rules.
 # Finite-df D1 can be undefined with few imputations.
 poolJaspResults <- function(results, conf.level = 0.95) {
   if (!is.list(results) || length(results) < 2L)
@@ -27,7 +27,7 @@ poolJaspResults <- function(results, conf.level = 0.95) {
         stop("Imputation ", i, " declares a different pooling recipe for ", id, ".", call. = FALSE)
       if (!identical(observed$keys, expected$keys))
         stop("Imputation ", i, " has different row keys for ", id, ".", call. = FALSE)
-      if (expected$declaration$version == 2L &&
+      if (expected$declaration$version >= 2L &&
           !identical(observed$carry[names(expected$carry)], expected$carry))
         stop("Imputation ", i, " has different carried values for ", id, ".", call. = FALSE)
       if (!identical(lapply(observed$rows, .jaspPoolingEstimand), lapply(expected$rows, .jaspPoolingEstimand)))
@@ -124,21 +124,32 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   tables <- Filter(function(node) !is.null(node[["schema"]]), .jaspPoolingNodes(result[["results"]], "collection"))
   fields <- function(table) vapply(table[["schema"]][["fields"]], `[[`, "", "name")
   manifests <- Filter(function(table) "jaspPoolingFormat" %in% fields(table), tables)
-  if (!length(manifests))
+  descriptors <- list()
+  for (table in tables) {
+    markers <- lapply(table[["data"]], `[[`, ".miPooling")
+    markers <- Filter(function(x) !is.null(x) && !identical(x, "") && !identical(x, "."), markers)
+    if (!length(markers)) next
+    if (length(markers) != 1L || ".miPooling" %in% fields(table))
+      stop("Expected one hidden pooling descriptor on ", table$name, ".")
+    descriptors[[length(descriptors) + 1L]] <- list(sourceTable = table$name, descriptor = markers[[1L]])
+  }
+  version <- 3L
+  if (length(manifests)) {
+    if (length(manifests) != 1L || length(descriptors))
+      stop("Ambiguous pooling metadata formats.")
+    manifest <- manifests[[1L]]
+    descriptors <- manifest[["data"]]
+    if (anyDuplicated(names(manifest)) || !identical(manifest[["status"]], "complete") || !is.null(manifest[["error"]]) ||
+        !is.list(descriptors) || !is.null(names(descriptors)) || !length(descriptors) ||
+        anyDuplicated(fields(manifest)) || !all(c("jaspPoolingFormat", "sourceTable", "descriptor") %in% fields(manifest)))
+      stop("The pooling manifest is empty, incomplete, or malformed.")
+    if (!all(vapply(descriptors, function(row) is.list(row) && !anyDuplicated(names(row)) &&
+                    identical(row[["jaspPoolingFormat"]], "jasp.mi.pooling"), FALSE)))
+      stop("Unsupported pooling manifest format.")
+    version <- 2L
+  }
+  if (!length(descriptors))
     return(.readJaspPoolingV1(tables))
-  if (length(manifests) != 1L)
-    stop("Expected one pooling manifest.")
-
-  manifest <- manifests[[1L]]
-  descriptors <- manifest[["data"]]
-  if (anyDuplicated(names(manifest)) || !identical(manifest[["status"]], "complete") || !is.null(manifest[["error"]]) ||
-      !is.list(descriptors) || !is.null(names(descriptors)) || !length(descriptors) ||
-      anyDuplicated(fields(manifest)) ||
-      !all(c("jaspPoolingFormat", "sourceTable", "descriptor") %in% fields(manifest)))
-    stop("The pooling manifest is empty, incomplete, or malformed.")
-  if (!all(vapply(descriptors, function(row) is.list(row) && !anyDuplicated(names(row)) &&
-                  identical(row[["jaspPoolingFormat"]], "jasp.mi.pooling"), FALSE)))
-    stop("Unsupported pooling manifest format.")
   tableIds <- vapply(descriptors, function(row) .jaspPoolingString(row[["sourceTable"]], "source table ID"), "")
   if (anyDuplicated(tableIds))
     stop("Duplicate pooling metadata for table ", tableIds[anyDuplicated(tableIds)], ".")
@@ -152,18 +163,19 @@ poolJaspResults <- function(results, conf.level = 0.95) {
     descriptor <- jsonlite::parse_json(.jaspPoolingString(descriptors[[i]][["descriptor"]], "pooling descriptor"))
     if (!is.list(descriptor) || anyDuplicated(names(descriptor)) ||
         !setequal(names(descriptor), c("version", "outputs")) ||
-        !is.numeric(descriptor[["version"]]) || !isTRUE(descriptor[["version"]] == 2))
+        !is.numeric(descriptor[["version"]]) || !isTRUE(descriptor[["version"]] == version))
       stop("Unsupported pooling metadata version on table ", tableId, ".")
     if (!is.list(descriptor$outputs) || !length(descriptor$outputs) || !is.null(names(descriptor$outputs)))
       stop("Pooling metadata on table ", tableId, " must declare an array of outputs.")
     for (recipe in descriptor$outputs) {
       if (!is.list(recipe) || anyDuplicated(names(recipe)) ||
-          !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys")))
+          !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
+                                    if (version == 3L) "display")))
         stop("Invalid pooling output recipe on table ", tableId, ".")
       id <- .jaspPoolingString(recipe$id, "output ID")
       if (id %in% names(jobs))
         stop("Duplicate pooling output ID ", id, ".")
-      jobs[[id]] <- .readJaspPoolingRecipe(matches[[1L]], recipe, id)
+      jobs[[id]] <- .readJaspPoolingRecipe(matches[[1L]], recipe, id, version)
     }
   }
   jobs
@@ -207,7 +219,7 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   as.character(jsonlite::toJSON(unname(tokens)))
 }
 
-.readJaspPoolingRecipe <- function(table, recipe, id) {
+.readJaspPoolingRecipe <- function(table, recipe, id, version) {
   rule <- .jaspPoolingString(recipe$rule, "pooling rule")
   kind <- .jaspPoolingRules[[rule]]
   if (is.null(kind))
@@ -229,14 +241,14 @@ poolJaspResults <- function(results, conf.level = 0.95) {
                   value = .jaspPoolingValue(where$value, "selector value"))
   }
   fields <- vapply(table[["schema"]][["fields"]], `[[`, "", "name")
-  missing <- setdiff(c(keys, identity, inputs, carry, where$field), fields)
-  if (length(missing))
-    stop("Input table ", table$name, " for ", id, " is missing declared columns: ", paste(missing, collapse = ", "), ".")
-
   rows <- table[["data"]]
   if (is.null(rows) || !is.list(rows) || !is.null(names(rows)) || anyDuplicated(fields) ||
       !all(vapply(rows, function(row) is.list(row) && !anyDuplicated(names(row)), FALSE)))
     stop("Missing or ambiguous source data in ", table$name, " for ", id, ".")
+  hidden <- if (version == 3L) grep("^\\.mi", unique(unlist(lapply(rows, names))), value = TRUE)
+  missing <- setdiff(c(keys, identity, inputs, carry, where$field), c(fields, hidden))
+  if (length(missing))
+    stop("Input table ", table$name, " for ", id, " is missing declared columns: ", paste(missing, collapse = ", "), ".")
   getValues <- function(row, fields) lapply(fields, function(field) .jaspPoolingValue(row[[field]], field))
   if (!is.null(where))
     rows <- Filter(function(row) identical(getValues(row, where$field)[[1L]], where$value), rows)
@@ -274,14 +286,14 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   })
 
   bindingOrder <- function(x) if (length(x)) x[order(names(x), method = "radix")] else x
-  declaration <- list(version = 2L, table = table$name, rule = rule, keys = keys,
+  declaration <- list(version = version, table = table$name, rule = rule, keys = keys, display = recipe[["display"]],
                       identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
                       columns = bindingOrder(columns), where = where,
                       expectedKeys = if (!is.null(recipe$expectedKeys)) expected)
   list(declaration = declaration, keys = expected, rows = operands, rule = rule, columns = columns,
        carry = lapply(carry, function(field) {
          if (length(rows)) return(unlist(lapply(rows, function(row) getValues(row, field)), use.names = FALSE))
-         type <- table$schema$fields[[match(field, fields)]]$type
+         type <- if (field %in% fields) table$schema$fields[[match(field, fields)]]$type
          if (identical(type, "integer")) integer() else if (isTRUE(type %in% c("number", "pvalue"))) numeric() else character()
        }))
 }

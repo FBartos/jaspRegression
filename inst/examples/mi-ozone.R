@@ -1,6 +1,7 @@
 # Does mean ozone concentration increase with temperature?
 source("inst/examples/mi-setup.R", local = TRUE)
 source("inst/examples/poolJaspResults.R", local = TRUE)
+source("inst/examples/renderPooledJasp.R", local = TRUE)
 
 # Use wind as an additional predictor when imputing the missing ozone readings.
 imp <- mice(airquality[c("Ozone", "Temp", "Wind")], m = 10, seed = 804, printFlag = FALSE)
@@ -14,12 +15,14 @@ jaspResults <- vector("list", imp$m)
 for (i in seq_len(imp$m)) {
   jaspResults[[i]] <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = complete(imp, i), dependent = ~ Ozone, covariates = ~ Temp,
-                     modelTerms = models, miPooling = TRUE),
+                     modelTerms = models, coefficientCi = TRUE, fChange = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
 
-# Compare the temperature model's coefficients and 95% intervals.
+# View the pooled regression report with jaspTools::view(pooledAnalysis).
+pooledAnalysis <- poolJaspAnalysis(jaspResults)
+# Compare the temperature model's coefficients and 95% intervals in the console.
 jasp <- poolJaspResults(jaspResults)
 fits <- with(imp, lm(Ozone ~ Temp))
 reference <- summary(pool(fits), conf.int = TRUE)

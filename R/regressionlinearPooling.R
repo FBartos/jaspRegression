@@ -7,17 +7,12 @@
     .quitAnalysis(gettext("Multiple-imputation pooling requires complete data for the assigned variables."))
 }
 
-.linregCreatePoolingTables <- function(modelContainer, model, options) {
+.linregPoolingData <- function(model, options) {
   if (length(model) == 0L)
     .quitAnalysis(gettext("Multiple-imputation pooling requires at least one fitted model."))
 
   ids <- vapply(model, function(x) paste0("model", x$number - 1L), "")
-  models <- coefficients <- covariance <- vector("list", length(model))
-  hypotheses <- data.frame(
-    hypothesisId = character(), role = character(), modelId = character(),
-    referenceModelId = character(), termIds = character(), df1 = integer(), df2 = integer(),
-    model = character(), specification = character(), estimates = character(), covariance = character()
-  )
+  coefficients <- overall <- blockChange <- vector("list", length(model))
 
   previousIds <- character()
   previousDesign <- NULL
@@ -33,89 +28,94 @@
     if (anyDuplicated(termIds))
       .quitAnalysis(gettext("Multiple-imputation pooling requires distinct coefficient identifiers within each model."))
 
-    models[[i]] <- data.frame(
-      schemaVersion = 2L, analysis = "RegressionLinear", modelId = ids[i],
-      model = model[[i]]$title, modelOrder = model[[i]]$number,
-      scale = "unstandardized", completeDf = df, coefficientCount = length(termIds),
-      specification = .linregPoolingSpecification(fit, options)
-    )
-    labels <- decodeColNames(.linregMakePrettyNames(fit))
-    labels[termIds == "(Intercept)"] <- gettext("(Intercept)")
-    coefficients[[i]] <- data.frame(
-      modelId = ids[i], termId = termIds, name = labels, termOrder = seq_along(termIds),
-      estimate = unname(estimates), stdError = unname(model[[i]]$summary$coefficients[, "Std. Error"]),
-      completeDf = df, model = models[[i]]$model, specification = models[[i]]$specification
-    )
-    dimnames(within) <- list(termIds, termIds)
-    covariance[[i]] <- data.frame(
-      modelId = ids[i], rowTermId = rep(termIds, length(termIds)),
-      columnTermId = rep(termIds, each = length(termIds)), covariance = as.vector(within)
-    )
+    fields <- list(.miModelId = ids[i], .miSpecification = .linregPoolingSpecification(fit, options),
+                   .miCompleteDf = df)
+    if (isTRUE(options$coefficientEstimate))
+      coefficients[[i]] <- lapply(termIds, function(term) c(fields, list(.miTermId = term)))
 
-    appendTest <- function(role, tested, referenceId = "") {
-      data.frame(
-        hypothesisId = paste(ids[i], role, sep = ":"), role = role, modelId = ids[i],
-        referenceModelId = referenceId, termIds = as.character(jsonlite::toJSON(tested)),
-        df1 = length(tested), df2 = df, model = models[[i]]$model,
-        specification = models[[i]]$specification,
-        estimates = as.character(jsonlite::toJSON(unname(estimates[match(tested, termIds)]), digits = I(17))),
-        covariance = as.character(jsonlite::toJSON(unname(within[tested, tested, drop = FALSE]), digits = I(17)))
-      )
+    hypothesis <- function(role, tested, referenceId = "") {
+      if (!length(tested))
+        return(list(.miRole = "skip", .miModelId = ids[i]))
+      index <- match(tested, termIds)
+      selected <- within[index, index, drop = FALSE]
+      if (length(tested) == 1L)
+        selected[1L, 1L] <- model[[i]]$summary$coefficients[index, "Std. Error"]^2
+      c(fields, list(
+        .miHypothesisId = paste(ids[i], role, sep = ":"), .miRole = role,
+        .miReferenceModelId = referenceId, .miTermIds = as.character(jsonlite::toJSON(tested)),
+        .miEstimates = as.character(jsonlite::toJSON(unname(estimates[index]), digits = I(17))),
+        .miCovariance = as.character(jsonlite::toJSON(unname(selected), digits = I(17)))
+      ))
     }
 
-    overallIds <- setdiff(termIds, "(Intercept)")
-    if (length(overallIds))
-      hypotheses <- rbind(hypotheses, appendTest("overall", overallIds))
+    if (isTRUE(options$modelFit))
+      overall[[i]] <- hypothesis("overall", setdiff(termIds, "(Intercept)"))
 
     # A nested block must retain the same design for all shared coefficients.
     # In particular, adding a factor may change the coding of another term.
     design <- fit$x
-    if (i > 1L) {
+    if (i == 1L) {
+      # The ordinary summary compares the first block with the initial null model.
+      blockChange[[i]] <- hypothesis("blockChange", setdiff(termIds, "(Intercept)"))
+    } else {
       shared <- match(previousIds, termIds)
       if (anyNA(shared) || !identical(as.vector(previousDesign), as.vector(design[, shared, drop = FALSE])))
         .quitAnalysis(gettext("Multiple-imputation pooling requires consecutive models to be nested with the same coding for shared coefficients."))
 
-      added <- setdiff(termIds, previousIds)
-      if (length(added))
-        hypotheses <- rbind(hypotheses, appendTest("blockChange", added, ids[i - 1L]))
+      blockChange[[i]] <- hypothesis("blockChange", setdiff(termIds, previousIds), ids[i - 1L])
     }
-    models[[i]]$hypothesisIds <- as.character(jsonlite::toJSON(hypotheses$hypothesisId[hypotheses$modelId == ids[i]]))
     previousIds <- termIds
     previousDesign <- design
   }
 
-  coefficients <- do.call(rbind, coefficients)
-  coefficientRule <- list(
-    id = "coefficients", rule = "rubinScalar", keys = list("modelId", "termId"),
-    identity = list("specification"),
-    expectedKeys = unname(Map(list, coefficients$modelId, coefficients$termId)),
-    inputs = list(estimate = "estimate", stdError = "stdError", completeDf = "completeDf"),
-    carry = list(model = "model", modelId = "modelId", name = "name", termId = "termId"),
-    columns = list(unstandCoeff = "estimate", SE = "se", t = "t", df = "df", p = "p",
-                   lower = "lower", upper = "upper")
-  )
-  hypothesisRule <- function(role) {
-    list(
-      id = role, rule = "jointZero", keys = list("hypothesisId"),
-      identity = list("specification", "modelId", "referenceModelId"),
-      where = list(field = "role", value = role),
-      expectedKeys = unname(lapply(hypotheses$hypothesisId[hypotheses$role == role], list)),
-      inputs = list(termIds = "termIds", estimates = "estimates", covariance = "covariance", completeDf = "df2"),
-      carry = list(model = "model", modelId = "modelId", hypothesisId = "hypothesisId",
-                   referenceModelId = "referenceModelId"),
-      columns = list(F = "F", df1 = "df1", df2 = "df2", p = "p", method = "method")
+  if (isTRUE(options$coefficientEstimate)) {
+    rows <- unlist(coefficients, recursive = FALSE)
+    coefficientRule <- list(
+      id = "coefficients", rule = "rubinScalar", keys = list(".miModelId", ".miTermId"),
+      identity = list(".miSpecification"),
+      expectedKeys = lapply(rows, function(row) list(row$.miModelId, row$.miTermId)),
+      inputs = list(estimate = "unstandCoeff", stdError = "SE", completeDf = ".miCompleteDf"),
+      carry = list(model = "model", modelId = ".miModelId", name = "name", termId = ".miTermId"),
+      columns = list(unstandCoeff = "estimate", SE = "se", t = "t", df = "df", p = "p",
+                     lower = "lower", upper = "upper"),
+      display = list(labels = list("model", "name"),
+                     cells = list(unstandCoeff = "unstandCoeff", SE = "SE", t = "t", p = "p", lower = "lower", upper = "upper"))
     )
+    if (isTRUE(options$coefficientCi))
+      coefficientRule$display$confLevel <- options$coefficientCiLevel
+    coefficients[[1L]][[1L]]$.miPooling <- .jaspPoolingDescriptor(coefficientRule)
   }
 
-  .linregSetPoolingTable(modelContainer, "miModels", gettext("Pooling Data - Models"), do.call(rbind, models), 19)
-  .linregSetPoolingTable(modelContainer, "miCoefficients", gettext("Pooling Data - Coefficients"), coefficients, 20)
-  .linregSetPoolingTable(modelContainer, "miCovariance", gettext("Pooling Data - Coefficient Covariance"), do.call(rbind, covariance), 21)
-  .linregSetPoolingTable(modelContainer, "miHypotheses", gettext("Pooling Data - Hypotheses"), hypotheses, 22)
-  manifest <- rbind(
-    .jaspPoolingBinding("modelContainer_miCoefficients", coefficientRule),
-    .jaspPoolingBinding("modelContainer_miHypotheses", hypothesisRule("overall"), hypothesisRule("blockChange"))
-  )
-  .linregSetPoolingTable(modelContainer, "poolingManifest", gettext("Pooling Data - Table Metadata"), manifest, 23)
+  hypothesisRule <- function(role, rows, display) {
+    eligible <- Filter(function(row) identical(row$.miRole, role), rows)
+    list(
+      id = role, rule = "jointZero", keys = list(".miHypothesisId"),
+      identity = list(".miSpecification", ".miModelId", ".miReferenceModelId"),
+      where = list(field = ".miRole", value = role),
+      expectedKeys = lapply(eligible, function(row) list(row$.miHypothesisId)),
+      inputs = list(termIds = ".miTermIds", estimates = ".miEstimates", covariance = ".miCovariance",
+                    completeDf = ".miCompleteDf"),
+      carry = list(model = "model", modelId = ".miModelId", hypothesisId = ".miHypothesisId",
+                   referenceModelId = ".miReferenceModelId"),
+      columns = list(F = "F", df1 = "df1", df2 = "df2", p = "p", method = "method"),
+      display = display
+    )
+  }
+  blockChange[[1L]]$.miPooling <- .jaspPoolingDescriptor(hypothesisRule("blockChange", blockChange, list(
+    labels = list("model"), cells = list(Fc = "F", df1 = "df1", df2 = "df2", p = "p")
+  )))
+  anovaRows <- if (isTRUE(options$modelFit)) .linregGetIndicesOfModelsWithPredictors(model, options)
+  if (length(anovaRows)) {
+    overall[[anovaRows[1L]]]$.miPooling <- .jaspPoolingDescriptor(hypothesisRule("overall", overall[anovaRows], list(
+      labels = list("model", "cases"), cells = list(F = "F", p = "p", df = "df1"),
+      related = list(list(where = list(field = ".miRow", value = "residual"),
+                          by = list(.miModelId = "modelId"), cells = list(df = "df2")))
+    )))
+  } else {
+    overall <- NULL
+  }
+  list(coefficient = if (isTRUE(options$coefficientEstimate)) coefficients,
+       blockChange = blockChange, overall = overall)
 }
 
 .linregPoolingSpecification <- function(fit, options) {
@@ -141,15 +141,7 @@
   ), auto_unbox = TRUE, digits = NA))
 }
 
-.linregSetPoolingTable <- function(container, name, title, data, position) {
-  table <- createJaspTable(title)
-  table$dependOn(c("miPooling", "coefficientBootstrap", "optimizationSolutionTable", "optimizationPlot"))
-  table$position <- position
-  for (column in names(data)) {
-    type <- if (is.character(data[[column]])) "string" else if (is.integer(data[[column]])) "integer" else "number"
-    table$addColumnInfo(name = column, title = column, type = type)
-  }
-  if (nrow(data) > 0L)
-    table$setData(data)
-  container[[name]] <- table
+.linregAddPoolingColumns <- function(table, fields) {
+  for (field in c(".miPooling", ".miModelId", ".miSpecification", ".miCompleteDf", fields))
+    table$addColumnInfo(name = field, type = if (field == ".miCompleteDf") "integer" else "string")
 }

@@ -47,6 +47,21 @@ checkTest(subset(cholesterol$jasp$blockChange, modelId == "model1"), mice::D1(ch
 
 # The pooled report puts the numbers back in the existing regression cells.
 native <- cholesterol$pooledAnalysis$results$modelContainer$collection
+introText <- function(report) {
+  entry <- report$results$.meta[[1]]
+  expect_identical(entry$type, "htmlNode")
+  report$results[[entry$name]]$text
+}
+expect_match(introText(cholesterol$pooledAnalysis), "Pooled results based on 20 imputations.", fixed = TRUE)
+expect_match(introText(ozone$pooledAnalysis), "Pooled results based on 10 imputations.", fixed = TRUE)
+cellSymbols <- function(table, i, column) {
+  indices <- unlist(table$data[[i]]$.footnotes[[column]], use.names = FALSE)
+  vapply(table$footnotes[indices + 1L], `[[`, "", "symbol")
+}
+expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "F"))
+expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 5L, "df"))
+expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 1L, "F"))
+expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "MS"))
 expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable")))
 containsMi <- function(row) any(startsWith(names(row), ".mi"))
 for (table in native)
@@ -60,6 +75,9 @@ checkFit <- function(row, fits) {
   r2 <- unname(mice::pool.r.squared(fits)[1, "est"])
   expect_equal(row$R2, r2, tolerance = 1e-10)
   expect_equal(row$R, sqrt(r2), tolerance = 1e-10)
+  expect_equal(row$adjR2, unname(mice::pool.r.squared(fits, adjusted = TRUE)[1, "est"]), tolerance = 1e-10)
+  expect_equal(row$RMSE, sqrt(mean(vapply(fits$analyses, function(fit)
+    sum(resid(fit)^2) / df.residual(fit), 0))), tolerance = 1e-10)
 }
 checkBeta <- function(row, standardizedFits, term) {
   ref <- summary(mice::pool(standardizedFits))
@@ -68,6 +86,21 @@ checkBeta <- function(row, standardizedFits, term) {
 summaryRows <- native$modelContainer_summaryTable$data
 checkFit(summaryRows[[1]], cholesterol$reduced)
 checkFit(summaryRows[[2]], cholesterol$full)
+for (i in 1:2) {
+  fits <- list(cholesterol$reduced, cholesterol$full)[[i]]$analyses
+  # Independent complete-data decomposition for these unweighted, centered fits.
+  ss <- vapply(fits, function(fit) {
+    total <- sum((model.response(model.frame(fit)) - mean(fitted(fit)))^2)
+    residual <- sum(resid(fit)^2)
+    c(total - residual, residual, total)
+  }, numeric(3))
+  rows <- native$modelContainer_anovaTable$data[3L * (i - 1L) + 1:3]
+  expect_equal(vapply(rows, `[[`, 0, "SS"), rowMeans(ss), tolerance = 1e-10)
+  df <- c(fits[[1]]$rank - 1L, df.residual(fits[[1]]))
+  expect_equal(vapply(rows[1:2], `[[`, 0, "MS"), rowMeans(ss)[1:2] / df, tolerance = 1e-10)
+  expect_null(rows[[3]]$MS)
+  expect_equal(rows[[3]]$df, nobs(fits[[1]]) - 1L)
+}
 checkBeta(coefRows[[2]], with(cholesterol$imp, lm(scale(chl) ~ scale(bmi))), "scale(bmi)")
 checkBeta(coefRows[[4]], with(cholesterol$imp, lm(scale(chl) ~ scale(bmi) + age)), "scale(bmi)")
 for (i in c(1, 3, 5, 6)) # intercepts and factor levels
@@ -93,11 +126,13 @@ interactionFits <- with(ozone$imp, lm(scale(Ozone) ~ scale(Temp) + scale(Wind) +
 interactionTable <- ozone$poolJaspAnalysis(interactionRuns)$results$modelContainer$collection$modelContainer_coeffTable
 checkBeta(interactionTable$data[[4]], interactionFits, "scale(I(Temp * Wind))")
 
-# A missing standardized cell in one imputation leaves only that estimate blank.
+# A missing estimate in one imputation gets a dash, including when that imputation is first.
 partial <- ozone$jaspResults
-partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data[[3]]$standCoeff <- NULL
+partial[[1]]$results$modelContainer$collection$modelContainer_coeffTable$data[[3]]$standCoeff <- NULL
+partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data <-
+  rev(partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data)
 partialNative <- ozone$poolJaspAnalysis(partial)$results$modelContainer$collection
-expect_null(partialNative$modelContainer_coeffTable$data[[3]]$standCoeff)
+expect_identical(partialNative$modelContainer_coeffTable$data[[3]]$standCoeff, "\u2014")
 expect_equal(partialNative$modelContainer_coeffTable$data[[3]]$unstandCoeff,
              ozoneNative$modelContainer_coeffTable$data[[3]]$unstandCoeff)
 
@@ -110,12 +145,22 @@ perfect <- lapply(ozone$jaspResults, changeR2, value = 1)
 expect_equal(ozone$poolJaspResults(perfect)$modelFit$R2[2], 1)
 perfect[[1]] <- ozone$jaspResults[[1]]
 mixed <- ozone$poolJaspAnalysis(perfect)$results$modelContainer$collection
-expect_null(mixed$modelContainer_summaryTable$data[[2]]$R2)
-expect_null(mixed$modelContainer_summaryTable$data[[2]]$R)
+expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R2, "\u2014")
+expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R, "\u2014")
 near <- lapply(ozone$jaspResults, changeR2, value = 1 - .Machine$double.eps)
 nearR2 <- ozone$poolJaspResults(near)$modelFit$R2[2]
 expect_lt(nearR2, 1)
 expect_equal(nearR2, 1 - .Machine$double.eps, tolerance = .Machine$double.eps)
+
+# The signed-root transform admits individual negatives but cannot return a
+# negative pooled adjusted R² after squaring. Keep those cases unavailable.
+adjusted <- function(x) {
+  rule <- ozone$.jaspPoolingRules$adjustedFisherR2
+  rule$pool(lapply(x, function(a) list(estimate = a)), NULL, NULL, "")$estimate
+}
+expect_true(is.na(adjusted(c(-0.2, -0.1))))
+expect_true(is.na(adjusted(c(-1.1, 0.2))))
+expect_equal(adjusted(c(-0.04, 0.25)), tanh(mean(atanh(c(-0.2, 0.5))))^2)
 
 # The model-fit recipe is for ordinary regression with an intercept. Standardized
 # slopes still use the coefficient that the individual JASP analysis displays.
@@ -130,8 +175,8 @@ for (variant in c("weighted", "noIntercept")) {
                                  view = FALSE, quiet = TRUE)[c("status", "results")]
   })
   pooled <- ozone$poolJaspAnalysis(runs)$results$modelContainer$collection
-  expect_null(pooled$modelContainer_summaryTable$data[[1]]$R2)
-  expect_null(pooled$modelContainer_summaryTable$data[[1]]$R)
+  expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R2, "\u2014")
+  expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R, "\u2014")
   lastSlope <- function(collection) tail(collection$modelContainer_coeffTable$data, 1)[[1]]$standCoeff
   slopes <- vapply(runs, function(run) lastSlope(run$results$modelContainer$collection), 0)
   expect_equal(lastSlope(pooled), mean(slopes), tolerance = 1e-10)

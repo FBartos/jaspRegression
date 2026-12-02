@@ -359,7 +359,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     for (rowType in names(rowTypes)) {
       row <- c(anovaRes[[rowType]], list(.isNewGroup = isNewGroup, model = model[[i]]$title, cases = rowTypes[[rowType]]))
       if (!is.null(pooling)) {
-        metadata <- if (rowType == "Regression") pooling[[i]] else list(.miRole = "skip", .miModelId = pooling[[i]]$.miModelId)
+        metadata <- if (rowType == "Regression") pooling[[i]] else
+          c(list(.miRole = "skip"), pooling[[i]][c(".miModelId", ".miSpecification", ".miCompleteDf")])
         row <- c(row, metadata, list(.miRow = tolower(rowType)))
       }
       anovaTable$addRows(row)

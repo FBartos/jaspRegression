@@ -34,9 +34,12 @@ print(reference[c("term", "estimate", "std.error", "statistic", "df", "p.value",
 
 # Compare the model fit and the temperature slope after standardizing each dataset.
 miceR2 <- mice::pool.r.squared(fits)[1L, "est"]
-cat("\nR and R-squared\n")
-print(rbind(JASP = subset(jasp$modelFit, modelId == "model1", select = c(R, R2)),
-            mice = data.frame(R = sqrt(miceR2), R2 = miceR2)))
+cat("\nModel fit\n")
+print(rbind(JASP = c(R = jasp$modelFit$R[2], R2 = jasp$modelFit$R2[2],
+                     adjustedR2 = jasp$adjustedFit$adjR2[2], RMSE = jasp$residualScale$RMSE[2]),
+            reference = c(R = sqrt(miceR2), R2 = miceR2,
+                          adjustedR2 = mice::pool.r.squared(fits, adjusted = TRUE)[1, "est"],
+                          RMSE = sqrt(mean(vapply(fits$analyses, sigma, 0)^2)))))
 
 standardizedFits <- with(imp, lm(scale(Ozone) ~ scale(Temp)))
 standardizedReference <- summary(mice::pool(standardizedFits))

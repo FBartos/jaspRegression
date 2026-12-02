@@ -109,23 +109,50 @@
   summaryRules <- list(hypothesisRule("blockChange", blockChange, list(
     labels = list("model"), cells = list(Fc = "F", df1 = "df1", df2 = "df2", p = "p")
   )))
+  summaryPoint <- function(id, rule, field) {
+    list(id = id, rule = rule, keys = list(".miModelId"), identity = list(".miSpecification", ".miCompleteDf"),
+         expectedKeys = unname(lapply(ids, list)), inputs = list(estimate = field),
+         carry = list(model = "model", modelId = ".miModelId"), columns = setNames(list("estimate"), field),
+         display = list(labels = list("model"), cells = setNames(list(field), field)))
+  }
+  summaryRules$rmse <- summaryPoint("residualScale", "rmsPoint", "RMSE")
+  summaryRules$rmse$display$note <- "RMSE is the square root of the average within-imputation residual variance."
   if (isTRUE(options$interceptTerm) && identical(options$weights, "")) {
-    summaryRules[[2L]] <- list(
+    summaryRules$rSquared <- list(
       id = "modelFit", rule = "fisherR2", keys = list(".miModelId"),
       identity = list(".miSpecification", ".miCompleteDf"),
       expectedKeys = unname(lapply(ids, list)), inputs = list(R2 = "R2"),
       carry = list(model = "model", modelId = ".miModelId"), columns = list(R = "R", R2 = "R2"),
       display = list(labels = list("model"), cells = list(R = "R", R2 = "R2"))
     )
+    summaryRules$adjusted <- summaryPoint("adjustedFit", "adjustedFisherR2", "adjR2")
+    summaryRules$adjusted$display$note <- "Adjusted R-squared uses Fisher z pooling of signed square roots."
   }
-  blockChange[[1L]]$.miPooling <- do.call(.jaspPoolingDescriptor, summaryRules)
+  blockChange[[1L]]$.miPooling <- do.call(.jaspPoolingDescriptor, unname(summaryRules))
   anovaRows <- if (isTRUE(options$modelFit)) .linregGetIndicesOfModelsWithPredictors(model, options)
   if (length(anovaRows)) {
-    overall[[anovaRows[1L]]]$.miPooling <- .jaspPoolingDescriptor(hypothesisRule("overall", overall[anovaRows], list(
+    anovaPoint <- function(id, field) {
+      expected <- unlist(lapply(ids[anovaRows], function(modelId)
+        lapply(c("regression", "residual", "total"), function(row) list(modelId, row))), recursive = FALSE)
+      list(id = id, rule = "meanPoint", keys = list(".miModelId", ".miRow"), expectedKeys = unname(expected),
+           identity = list(".miSpecification", ".miCompleteDf", "df"), inputs = list(estimate = field),
+           carry = list(modelId = ".miModelId", row = ".miRow"), columns = setNames(list("estimate"), field),
+           display = list(labels = list("model", "cases"), cells = setNames(list(field), field),
+                          note = "Sums and mean squares are averages across imputations. The residual df belongs to the pooled F test. Dividing the displayed mean squares does not give the pooled F, and dividing regression by total sums of squares does not give the pooled R-squared."))
+    }
+    overallRule <- hypothesisRule("overall", overall[anovaRows], list(
       labels = list("model", "cases"), cells = list(F = "F", p = "p", df = "df1"),
       related = list(list(where = list(field = ".miRow", value = "residual"),
                           by = list(.miModelId = "modelId"), cells = list(df = "df2")))
-    )))
+    ))
+    totalDf <- list(id = "totalDf", rule = "commonValue", keys = list(".miModelId"),
+                    where = list(field = ".miRow", value = "total"),
+                    expectedKeys = unname(lapply(ids[anovaRows], list)), identity = list(".miSpecification"),
+                    inputs = list(estimate = "df"), columns = list(df = "estimate"),
+                    carry = list(modelId = ".miModelId"),
+                    display = list(labels = list("model", "cases"), cells = list(df = "df")))
+    overall[[anovaRows[1L]]]$.miPooling <- .jaspPoolingDescriptor(overallRule, anovaPoint("sumSquares", "SS"),
+                                                                anovaPoint("meanSquares", "MS"), totalDf)
   } else {
     overall <- NULL
   }
@@ -148,6 +175,7 @@
 
   as.character(jsonlite::toJSON(list(
     response = decodeColNames(options$dependent), weights = decodeColNames(options$weights),
+    weightHash = if (!is.null(fit$weights)) digest::digest(as.double(fit$weights), algo = "sha256", serializeVersion = 2L),
     intercept = attr(terms, "intercept") == 1L,
     variableClasses = as.list(stats::setNames(classes, decodeColNames(names(classes)))),
     designTerms = list(variables = as.list(rownames(designTerms)), terms = as.list(colnames(designTerms)),

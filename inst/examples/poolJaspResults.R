@@ -348,6 +348,11 @@ poolJaspResults <- function(results, conf.level = 0.95) {
        completeDf = values$completeDf)
 }
 
+# Fisher z of the signed square root, without subtracting a rounded root from 1.
+.jaspFisherRoot <- function(r2) {
+  sign(r2) * (log1p(sqrt(abs(r2))) - log1p(-abs(r2)) / 2)
+}
+
 # Each rule owns its operand reader, statistics, and numerical routine.
 .jaspPoolingRules <- list(
   rubinScalar = list(
@@ -375,6 +380,51 @@ poolJaspResults <- function(results, conf.level = 0.95) {
       list(estimate = mean(vapply(rows, `[[`, 0, "estimate")))
     }
   ),
+  commonValue = list(
+    inputs = "estimate", statistics = list(estimate = 0),
+    read = function(values, id) {
+      if (!is.numeric(values$estimate)) stop("Expected a numeric value for ", id, ".")
+      values
+    },
+    pool = function(rows, df, level, label) {
+      x <- vapply(rows, `[[`, 0, "estimate")
+      if (any(x != x[1L])) stop("Imputations differ on the common value for ", label, ".")
+      list(estimate = x[1L])
+    }
+  ),
+  rmsPoint = list(
+    inputs = "estimate", statistics = list(estimate = 0),
+    read = function(values, id) {
+      if (!is.numeric(values$estimate) || values$estimate < 0)
+        stop("Expected a nonnegative scale for ", id, ".")
+      values
+    },
+    pool = function(rows, df, level, label) {
+      x <- vapply(rows, `[[`, 0, "estimate")
+      scale <- max(x)
+      list(estimate = if (scale == 0) 0 else scale * sqrt(mean((x / scale)^2)))
+    }
+  ),
+  adjustedFisherR2 = list(
+    inputs = "estimate", statistics = list(estimate = 0), allowMissing = TRUE,
+    read = function(values, id) {
+      if (!is.numeric(values$estimate) || values$estimate > 1)
+        stop("Expected adjusted R-squared at or below one for ", id, ".")
+      values
+    },
+    pool = function(rows, df, level, label) {
+      x <- vapply(rows, `[[`, 0, "estimate")
+      estimate <- NA_real_
+      if (all(x == 1)) {
+        estimate <- 1
+      } else if (all(abs(x) < 1)) {
+        r <- tanh(mean(.jaspFisherRoot(x)))
+        # mice squares this signed root. Only report it when squaring preserves its sign.
+        if (r >= 0) estimate <- r^2
+      }
+      list(estimate = estimate)
+    }
+  ),
   fisherR2 = list(
     inputs = "R2", allowMissing = TRUE,
     statistics = list(R = 0, R2 = 0),
@@ -388,8 +438,7 @@ poolJaspResults <- function(results, conf.level = 0.95) {
       if (any(r2 == 1)) {
         r <- if (all(r2 == 1)) 1 else NA_real_
       } else {
-        # atanh(sqrt(r2)) in a form that avoids subtracting a rounded square root from 1.
-        r <- tanh(mean(log1p(sqrt(r2)) - log1p(-r2) / 2))
+        r <- tanh(mean(.jaspFisherRoot(r2)))
       }
       list(R = r, R2 = r^2)
     }

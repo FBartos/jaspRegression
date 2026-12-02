@@ -34,7 +34,7 @@ Each analysis writes its recipes into one native JASP table using `.jaspPoolingB
 | `keys` | Columns that identify the same row across imputations. |
 | `identity` | Additional columns that must agree, such as units, the model specification or contrast coding. |
 | `inputs` | Map from the rule's operands to actual source columns. |
-| `carry`, `columns` | Map output names to source labels and to computed statistics, respectively. |
+| `carry`, `columns` | Map output names to source values that agree across imputations and to computed statistics, respectively. |
 | `where`, `expectedKeys` | Optional row filter and ordered inventory of expected keys. Regression uses the inventory to detect rows lost from every imputation. |
 
 `rubinScalar` accepts an estimate, its within-imputation SE, and complete-data df. `jointZero` accepts term IDs, an estimate vector, the matching within-imputation covariance matrix, and complete-data df. Regression supplies the tested subset for each joint hypothesis. Both rules require the same estimand and complete-data df in every imputation. An analysis with another estimand can reuse these rules when their assumptions apply. A genuinely different pooling method needs its own implementation in the pooler. Earlier, unannotated version 1 regression results use a separate compatibility reader.

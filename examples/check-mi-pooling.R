@@ -128,14 +128,45 @@ renamed <- lapply(meanRuns, function(run) {
 expect_equal(poolTables(renamed), poolTables(meanRuns))
 wrongUnits <- meanRuns
 wrongUnits[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
-expect_error(poolTables(wrongUnits))
+expect_error(poolTables(wrongUnits), "carried|estimands")
+differentLabel <- meanRuns
+for (i in seq_along(differentLabel)) {
+  binding <- differentLabel[[i]]$results$poolingInstructions$data[[1]]
+  binding$descriptor <- sub('"identity":["unit"]', '"identity":[]', binding$descriptor, fixed = TRUE)
+  differentLabel[[i]]$results$poolingInstructions$data[[1]] <- binding
+}
+differentLabel[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
+expect_error(poolTables(differentLabel), "carried")
 unknownRule <- meanRuns
 binding <- unknownRule[[2]]$results$poolingInstructions$data[[1]]
 binding$descriptor <- sub("rubinScalar", "averagePValues", binding$descriptor, fixed = TRUE)
 unknownRule[[2]]$results$poolingInstructions$data[[1]] <- binding
-expect_error(poolTables(unknownRule))
+expect_error(poolTables(unknownRule), "Unsupported pooling rule")
 missingColumn <- meanRuns
 missingColumn[[1]]$results$descriptives$data[[1]]$samplingSE <- NULL
-expect_error(poolTables(missingColumn))
+expect_error(poolTables(missingColumn), "samplingSE")
+duplicateCell <- meanRuns
+row <- duplicateCell[[1]]$results$descriptives$data[[1]]
+duplicateCell[[1]]$results$descriptives$data[[1]] <- c(list(average = 1e6), row)
+expect_error(poolTables(duplicateCell), "ambiguous source data")
+missingRows <- lapply(meanRuns, function(run) {
+  run$results$descriptives$data <- NULL
+  run
+})
+expect_error(poolTables(missingRows), "source data")
+misspelled <- meanRuns
+binding <- misspelled[[1]]$results$poolingInstructions$data[[1]]
+binding$descriptor <- sub('"outputs"', '"outputss"', binding$descriptor, fixed = TRUE)
+misspelled[[1]]$results$poolingInstructions$data[[1]] <- binding
+expect_error(poolTables(misspelled), "metadata")
+tinyUnits <- lapply(meanRuns, function(run) {
+  run$results$descriptives$data <- lapply(run$results$descriptives$data, function(row) {
+    row$average <- row$average * 1e-161
+    row$samplingSE <- row$samplingSE * 1e-161
+    row
+  })
+  run
+})
+expect_equal(poolTables(tinyUnits)$pooledMeans$df, means$pooled$df, tolerance = 1e-10)
 
 cat("All three examples and all table-pooling checks passed.\n")

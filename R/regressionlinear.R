@@ -21,13 +21,19 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   ready <- options$dependent != "" && (length(options[["modelTerms"]][[nModels]][["components"]]) > 0 || options$interceptTerm)
 
   if (ready) {
+    nCases <- nrow(dataset)
     dataset <- .linregReadDataset(dataset, options)
+    if (isTRUE(options$miPooling))
+      .linregCheckPoolingOptions(options, nCases, nrow(dataset))
     options <- .encodeModelTerms(options, dataset)
     .linregCheckErrors(dataset, options)
   }
 
   modelContainer  <- .linregGetModelContainer(jaspResults, position = 1)
   model           <- .linregCalcModel(modelContainer, dataset, options, ready)
+
+  if (ready && isTRUE(options$miPooling) && is.null(modelContainer[["miModels"]]))
+    .linregCreatePoolingTables(modelContainer, model, options)
 
   # these output elements show statistics of all the lm fits
   if (is.null(modelContainer[["summaryTable"]]))

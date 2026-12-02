@@ -94,10 +94,13 @@ RegressionLinear(
   steppingMethodCriteriaPRemoval = 0.1,
   steppingMethodCriteriaType = "pValue",
   vovkSellke = FALSE,
-  weights = list(types = list(), value = "")
+  weights = list(types = list(), value = ""),
+  miPooling = FALSE
 )
 }
 \arguments{
+\item{miPooling}{Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.}
+
 \item{coefficientBootstrap, }{Apply bootstrapped estimation. By default, the number of replications is set to 1000, but this can be changed to the desired number.
 Defaults to \code{FALSE}.}
 

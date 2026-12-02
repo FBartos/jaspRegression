@@ -128,6 +128,7 @@
 #' @param vovkSellke, Shows the maximum ratio of the likelihood of the obtained p-value under H1 vs the likelihood of the obtained p value under H0. For example, if the two-sided p-value equals .05, the Vovk-Sellke MPR equals 2.46, indicating that this p-value is at most 2.46 times more likely to occur under H1 than under H0.
 #'    Defaults to \code{FALSE}.
 #' @param weights, The weights used for weighted least squares regression.
+#' @param miPooling, Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.
 RegressionLinear <- function(
           data = NULL,
           version = "1",
@@ -216,7 +217,8 @@ RegressionLinear <- function(
           steppingMethodCriteriaPRemoval = 0.1,
           steppingMethodCriteriaType = "pValue",
           vovkSellke = FALSE,
-          weights = list(types = list(), value = "")) {
+          weights = list(types = list(), value = ""),
+          miPooling = FALSE) {
 
    options <- mget(names(formals(sys.function())), envir = environment(), inherits = FALSE)
    options[["data"]] <- NULL

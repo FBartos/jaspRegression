@@ -22,6 +22,7 @@ Imports:
   jaspDescriptives,
   jaspGraphs,
   jaspTTests,
+  jsonlite,
   lmtest,
   logistf,
   MASS,

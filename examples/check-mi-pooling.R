@@ -1,0 +1,61 @@
+# Run after installing this branch. Each example displays JASP and mice results.
+library(testthat)
+runExample <- function(file) {
+  env <- new.env(parent = globalenv())
+  sys.source(system.file("examples", file, package = "jaspRegression", mustWork = TRUE), envir = env)
+  env
+}
+
+# Check every displayed inferential quantity at its original precision.
+checkCoefficients <- function(jasp, model, fits) {
+  expected <- summary(mice::pool(fits), conf.int = TRUE)
+  actual <- subset(jasp$coefficients, modelId == model)
+  expect_setequal(actual$termId, as.character(expected$term))
+  actual <- actual[match(expected$term, actual$termId), ]
+  for (field in names(columns))
+    expect_equal(actual[[field]], expected[[columns[[field]]]], tolerance = 1e-10)
+}
+columns <- c(unstandCoeff = "estimate", SE = "std.error", t = "statistic", df = "df",
+             p = "p.value", lower = "conf.low", upper = "conf.high")
+
+checkTest <- function(row, expected, method) {
+  expect_equal(nrow(row), 1L)
+  expect_identical(row$method, method)
+  expect_equal(as.numeric(row[c("F", "df1", "df2", "p")]), as.numeric(expected), tolerance = 1e-10)
+}
+scalarTest <- function(fits, termName) {
+  rows <- summary(mice::pool(fits))
+  row <- rows[match(termName, rows$term), ]
+  c(row$statistic^2, 1, row$df, row$p.value)
+}
+
+ozone <- runExample("mi-ozone.R")
+checkCoefficients(ozone$jasp, "model0", with(ozone$imp, lm(Ozone ~ 1)))
+checkCoefficients(ozone$jasp, "model1", ozone$fits)
+slope <- scalarTest(ozone$fits, "Temp")
+checkTest(ozone$jasp$overall, slope, "Rubin")
+checkTest(ozone$jasp$blockChange, slope, "Rubin")
+
+cholesterol <- runExample("mi-cholesterol.R")
+checkCoefficients(cholesterol$jasp, "model0", cholesterol$reduced)
+checkCoefficients(cholesterol$jasp, "model1", cholesterol$full)
+checkTest(subset(cholesterol$jasp$overall, modelId == "model0"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
+checkTest(subset(cholesterol$jasp$overall, modelId == "model1"), mice::D1(cholesterol$full)$result[1, 1:4], "D1")
+checkTest(cholesterol$jasp$blockChange, mice::D1(cholesterol$full, cholesterol$reduced)$result[1, 1:4], "D1")
+
+# Pool from a disk round trip, match by key after reordering, and reject a lost term.
+runs <- cholesterol$jaspResults
+path <- tempfile(fileext = ".rds")
+saveRDS(runs, path)
+poolTables <- cholesterol$poolJaspResults
+expect_equal(poolTables(readRDS(path)), cholesterol$jasp)
+unlink(path)
+tables <- runs[[1]]$results$modelContainer$collection
+for (id in grep("_mi", names(tables), value = TRUE))
+  tables[[id]]$data <- rev(tables[[id]]$data)
+runs[[1]]$results$modelContainer$collection <- tables
+expect_equal(poolTables(runs), cholesterol$jasp)
+runs[[1]]$results$modelContainer$collection$modelContainer_miCoefficients$data[[1]] <- NULL
+expect_error(poolTables(runs), "Imputation 1")
+
+cat("Both examples and all table-pooling checks passed.\n")

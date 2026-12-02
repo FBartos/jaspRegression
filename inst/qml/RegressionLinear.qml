@@ -37,8 +37,10 @@ Form
 		AssignedVariablesList { name: "dependent";	title: qsTr("Dependent Variable"); info: qsTr("Dependent variable.")	; allowedColumns: ["scale"]; singleVariable: true;		}
 		DropDown
 		{
+			id: regressionMethod
 			name: "method"
 			label: qsTr("Method")
+			enabled: !miPooling.checked
 			info: qsTr("Specify the method for entering predictors into the model. For the Enter method, predictors are added as specified in the Model tab. With Forward, Backward, or Stepwise methods, predictors listed in Model 1 are treated as candidate variables that can be added to or removed from the model based on statistical criteria (found under Method Specification). Predictors listed in Model 0 are forced into the model and remain in all steps, regardless of their fit.")
 			values: [
 				{ label: qsTr("Enter"),	info: qsTr("All predictors are entered into the models as specified in the Model tab.")	,value: "enter"},
@@ -117,6 +119,7 @@ Form
 					id: bootstrapping
 					name: "coefficientBootstrap"
 					label: qsTr("From")
+					enabled: !miPooling.checked
 					info: qsTr("Apply bootstrapped estimation. By default, the number of replications is set to 1000, but this can be changed to the desired number.")
 					childrenOnSameRow: true
 					IntegerField
@@ -153,7 +156,16 @@ Form
 
 		
 
-	Common.OutlierComponent { id: outlierComponentt}
+		CheckBox
+		{
+			id: miPooling
+			name: "miPooling"
+			label: qsTr("Multiple-imputation pooling data")
+			info: qsTr("Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets.")
+			enabled: regressionMethod.currentValue === "enter" && !bootstrapping.checked && !optimizerSolution.checked && !optimizerPlot.checked
+		}
+
+		Common.OutlierComponent { id: outlierComponentt}
 
 	}
 
@@ -366,16 +378,20 @@ Form
 
 			CheckBox
 			{
+				id:								optimizerSolution
 				name:							"optimizationSolutionTable"
 				label:							qsTr("Show optimal solution")
 				checked:						false
+				enabled:						!miPooling.checked
 			}
 
 			CheckBox
 			{
+				id:								optimizerPlot
 				name:							"optimizationPlot"
 				label:							qsTr("Show optimization plot")
 				checked:						false
+				enabled:						!miPooling.checked
 
 				CheckBox
 				{

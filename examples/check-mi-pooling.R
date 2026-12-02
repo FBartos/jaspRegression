@@ -64,7 +64,7 @@ lostTests <- lapply(cholesterol$jaspResults, function(run) {
   run$results$modelContainer$collection$modelContainer_miHypotheses$data <- list()
   run
 })
-expect_error(poolTables(lostTests), "hypothes")
+expect_error(poolTables(lostTests), "key|hypothes")
 
 # With two identical imputations the finite-df age-block D1 reference is undefined.
 expect_error(poolTables(rep(cholesterol$jaspResults[1], 2)), "Finite-df D1 is undefined")
@@ -97,4 +97,45 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
 })
 expect_equal(poolTables(rawResults), original, tolerance = 1e-10)
 
-cat("Both examples and all table-pooling checks passed.\n")
+# Exercise discovery on a native descriptive-statistics table with custom columns.
+means <- runExample("mi-means.R")
+expect_named(means$poolJaspResults(means$runs), "pooledMeans")
+expect_equal(means$pooled[names(means$reference)], means$reference, tolerance = 1e-10,
+             ignore_attr = TRUE)
+meanRuns <- lapply(means$runs, jsonlite::fromJSON, simplifyVector = FALSE)
+renamed <- lapply(meanRuns, function(run) {
+  table <- run$results$descriptives
+  # An unannotated lookalike contains an obviously wrong value.
+  run$results$descriptives$data[[1]]$average <- 1e6
+  # Move both the real table and its metadata; bind a differently named SE.
+  table$name <- "anotherPhysicalName"
+  manifest <- run$results$poolingInstructions
+  manifest$name <- "analysisMetadata"
+  manifest$data[[1]]$sourceTable <- table$name
+  manifest$data[[1]]$descriptor <- sub("samplingSE", "uncertainty", manifest$data[[1]]$descriptor, fixed = TRUE)
+  run$results$poolingInstructions <- NULL
+  run$results$analysisMetadata <- manifest
+  for (j in seq_along(table$schema$fields))
+    if (table$schema$fields[[j]]$name == "samplingSE")
+      table$schema$fields[[j]]$name <- "uncertainty"
+  table$data <- rev(lapply(table$data, function(row) {
+    names(row)[names(row) == "samplingSE"] <- "uncertainty"
+    row
+  }))
+  run$results$anotherPhysicalName <- table
+  run
+})
+expect_equal(poolTables(renamed), poolTables(meanRuns))
+wrongUnits <- meanRuns
+wrongUnits[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
+expect_error(poolTables(wrongUnits))
+unknownRule <- meanRuns
+binding <- unknownRule[[2]]$results$poolingInstructions$data[[1]]
+binding$descriptor <- sub("rubinScalar", "averagePValues", binding$descriptor, fixed = TRUE)
+unknownRule[[2]]$results$poolingInstructions$data[[1]] <- binding
+expect_error(poolTables(unknownRule))
+missingColumn <- meanRuns
+missingColumn[[1]]$results$descriptives$data[[1]]$samplingSE <- NULL
+expect_error(poolTables(missingColumn))
+
+cat("All three examples and all table-pooling checks passed.\n")

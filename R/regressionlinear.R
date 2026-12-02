@@ -32,7 +32,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   modelContainer  <- .linregGetModelContainer(jaspResults, position = 1)
   model           <- .linregCalcModel(modelContainer, dataset, options, ready)
 
-  if (ready && isTRUE(options$miPooling) && is.null(modelContainer[["miModels"]]))
+  if (ready && isTRUE(options$miPooling) && is.null(modelContainer[["poolingManifest"]]))
     .linregCreatePoolingTables(modelContainer, model, options)
 
   # these output elements show statistics of all the lm fits

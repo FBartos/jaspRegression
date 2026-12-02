@@ -2,8 +2,8 @@
 # Supply the result envelopes (status and results tables) returned by
 # jaspTools::runAnalysisSyntax(), or the original JASP JSON strings or file paths.
 # Parse JSON lists with simplifyVector = FALSE. Analysis state is unused.
-# The version 1 schema supports unstandardized coefficients and joint tests
-# against zero. Finite-df D1 can be undefined with few imputations.
+# A version 2 manifest table declares each output, its inputs, and its pooling rule.
+# Finite-df D1 can be undefined with few imputations.
 poolJaspResults <- function(results, conf.level = 0.95) {
   if (!is.list(results) || length(results) < 2L)
     stop("Supply at least two completed JASP analyses.", call. = FALSE)
@@ -12,78 +12,81 @@ poolJaspResults <- function(results, conf.level = 0.95) {
     stop("conf.level must be between zero and one.", call. = FALSE)
 
   runs <- lapply(seq_along(results), function(i) {
-    tryCatch(.readJaspPoolingData(results[[i]]),
+    tryCatch(.readJaspPoolingJobs(results[[i]]),
       error = function(e) stop("Imputation ", i, ": ", conditionMessage(e), call. = FALSE))
   })
   reference <- runs[[1L]]
   for (i in seq_along(runs)[-1L]) {
     run <- runs[[i]]
-    if (!identical(run$specifications, reference$specifications) ||
-        !identical(run$hypotheses, reference$hypotheses) ||
-        !identical(lapply(run$models, function(x) sort(x$coefficients$termId)),
-                   lapply(reference$models, function(x) sort(x$coefficients$termId))))
-      stop("Imputation ", i, " has different model specifications, coefficient identifiers, hypotheses, or complete-data degrees of freedom.", call. = FALSE)
-  }
-
-  coefficients <- lapply(names(reference$models), function(modelId) {
-    models <- lapply(runs, function(run) run$models[[modelId]])
-    model <- models[[1L]]
-    terms <- model$coefficients
-    pooled <- lapply(terms$termId, function(termId) {
-      q <- vapply(models, function(x) x$coefficients$estimate[match(termId, x$coefficients$termId)], 0)
-      u <- vapply(models, function(x) x$coefficients$stdError[match(termId, x$coefficients$termId)]^2, 0)
-      mice::pool.scalar(q, u, n = model$completeDf + nrow(terms), k = nrow(terms))
-    })
-    estimate <- vapply(pooled, `[[`, 0, "qbar")
-    se <- sqrt(vapply(pooled, `[[`, 0, "t"))
-    df <- vapply(pooled, `[[`, 0, "df")
-    statistic <- estimate / se
-    margin <- stats::qt((1 + conf.level) / 2, df) * se
-    data.frame(
-      model = model$label, modelId = modelId, name = terms$name, termId = terms$termId,
-      unstandCoeff = estimate, SE = se, t = statistic, df = df,
-      p = 2 * stats::pt(abs(statistic), df, lower.tail = FALSE),
-      lower = estimate - margin, upper = estimate + margin
-    )
-  })
-  coefficients <- do.call(rbind, coefficients)
-
-  hypotheses <- reference$hypotheses
-  tests <- data.frame(
-    model = character(), modelId = character(), hypothesisId = character(), referenceModelId = character(),
-    F = numeric(), df1 = integer(), df2 = numeric(), p = numeric(), method = character()
-  )
-  for (i in seq_len(nrow(hypotheses))) {
-    test <- hypotheses[i, ]
-    model <- reference$models[[test$modelId]]
-    termIds <- test$termIds[[1L]]
-    if (length(termIds) == 1L) {
-      row <- coefficients[coefficients$modelId == test$modelId & coefficients$termId == termIds, ]
-      f <- row$t^2
-      df <- row$df
-      p <- row$p
-      method <- "Rubin"
-    } else {
-      models <- lapply(runs, function(run) run$models[[test$modelId]])
-      q <- do.call(cbind, lapply(models, function(x) x$coefficients$estimate[match(termIds, x$coefficients$termId)]))
-      u <- array(unlist(lapply(models, function(x) x$covariance[termIds, termIds]), use.names = FALSE),
-                 dim = c(length(termIds), length(termIds), length(models)))
-      d1 <- .poolJaspD1(q, u, model$completeDf, test$hypothesisId)
-      f <- d1$F
-      df <- d1$v
-      p <- stats::pf(f, length(termIds), df, lower.tail = FALSE)
-      method <- "D1"
+    if (!setequal(names(run), names(reference)))
+      stop("Imputation ", i, " declares different pooling outputs.", call. = FALSE)
+    for (id in names(reference)) {
+      expected <- reference[[id]]
+      observed <- run[[id]]
+      if (!identical(observed$declaration, expected$declaration))
+        stop("Imputation ", i, " declares a different pooling recipe for ", id, ".", call. = FALSE)
+      if (!identical(observed$keys, expected$keys))
+        stop("Imputation ", i, " has different row keys for ", id, ".", call. = FALSE)
+      if (!identical(lapply(observed$rows, .jaspPoolingEstimand), lapply(expected$rows, .jaspPoolingEstimand)))
+        stop("Imputation ", i, " has different estimands, tested terms, or complete-data degrees of freedom for ", id, ".", call. = FALSE)
     }
-    tests <- rbind(tests, data.frame(
-      model = model$label, modelId = test$modelId, hypothesisId = test$hypothesisId,
-      referenceModelId = test$referenceModelId, F = f, df1 = length(termIds),
-      df2 = df, p = p, method = method
-    ))
   }
 
-  list(coefficients = coefficients,
-       overall = tests[hypotheses$role == "overall", ],
-       blockChange = tests[hypotheses$role == "blockChange", ])
+  out <- lapply(names(reference), function(id) {
+    job <- reference[[id]]
+    pooled <- lapply(seq_along(job$rows), function(i) {
+      rows <- lapply(runs, function(run) run[[id]]$rows[[i]])
+      df <- rows[[1L]]$completeDf
+      label <- paste(id, job$keys[i])
+      switch(job$rule,
+        rubinScalar = .poolJaspScalar(vapply(rows, `[[`, 0, "estimate"),
+                                     vapply(rows, `[[`, 0, "stdError")^2, df, conf.level, label),
+        jointZero = .poolJaspJoint(rows, df, conf.level, label)
+      )
+    })
+    kinds <- .jaspPoolingRules[[job$rule]]$statistics
+    computed <- lapply(job$columns, function(statistic) vapply(pooled, `[[`, kinds[[statistic]], statistic))
+    as.data.frame(c(job$carry, computed), optional = TRUE)
+  })
+  stats::setNames(out, names(reference))
+}
+
+.jaspPoolingRules <- list(
+  rubinScalar = list(inputs = c("estimate", "stdError", "completeDf"),
+                     statistics = list(estimate = 0, se = 0, t = 0, df = 0, p = 0, lower = 0, upper = 0)),
+  jointZero = list(inputs = c("termIds", "estimates", "covariance", "completeDf"),
+                   statistics = list(F = 0, df1 = 0L, df2 = 0, p = 0, method = ""))
+)
+
+.jaspPoolingEstimand <- function(row) {
+  list(identity = row$identity, completeDf = row$completeDf, termIds = row$termIds)
+}
+
+.poolJaspScalar <- function(q, u, completeDf, conf.level, label) {
+  pooled <- mice::pool.scalar(q, u, n = completeDf, k = 0L)
+  if (!is.finite(pooled$t) || pooled$t <= 0 || !is.finite(pooled$df) || pooled$df <= 0)
+    stop("Scalar pooling is undefined for ", label, ".", call. = FALSE)
+  se <- sqrt(pooled$t)
+  t <- pooled$qbar / se
+  margin <- stats::qt((1 - conf.level) / 2, pooled$df, lower.tail = FALSE) * se
+  list(estimate = pooled$qbar, se = se, t = t, df = pooled$df,
+       p = 2 * stats::pt(abs(t), pooled$df, lower.tail = FALSE),
+       lower = pooled$qbar - margin, upper = pooled$qbar + margin)
+}
+
+.poolJaspJoint <- function(rows, completeDf, conf.level, label) {
+  k <- length(rows[[1L]]$termIds)
+  if (k == 1L) {
+    scalar <- .poolJaspScalar(vapply(rows, function(row) row$estimates[1L], 0),
+                              vapply(rows, function(row) row$covariance[1L, 1L], 0),
+                              completeDf, conf.level, label)
+    return(list(F = scalar$t^2, df1 = k, df2 = scalar$df, p = scalar$p, method = "Rubin"))
+  }
+  q <- do.call(cbind, lapply(rows, `[[`, "estimates"))
+  u <- array(unlist(lapply(rows, `[[`, "covariance"), use.names = FALSE), dim = c(k, k, length(rows)))
+  d1 <- .poolJaspD1(q, u, completeDf, label)
+  list(F = d1$F, df1 = k, df2 = d1$v,
+       p = stats::pf(d1$F, k, d1$v, lower.tail = FALSE), method = "D1")
 }
 
 .poolJaspD1 <- function(q, u, completeDf, hypothesisId) {
@@ -104,25 +107,207 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   sweep(sweep(covariance, 1L, scale, "/"), 2L, scale, "/")
 }
 
-.readJaspPoolingData <- function(result) {
+.readJaspPoolingJobs <- function(result) {
   if (is.character(result) && length(result) == 1L)
     result <- jsonlite::fromJSON(result, simplifyVector = FALSE)
   if (!is.list(result) || !identical(result$status, "complete"))
     stop("The JASP analysis did not complete successfully.")
 
-  # Table IDs define the roles. JASP prefixes each ID with its container path.
-  findTables <- function(nodes) {
-    nodes <- Filter(is.list, nodes)
-    tables <- Filter(function(node) !is.null(node$schema), nodes)
-    for (node in nodes)
-      tables <- c(tables, findTables(node$collection))
-    tables
+  tables <- Filter(function(node) !is.null(node$schema), .jaspPoolingNodes(result$results, "collection"))
+  fields <- function(table) vapply(table$schema$fields, `[[`, "", "name")
+  manifests <- Filter(function(table) "jaspPoolingFormat" %in% fields(table), tables)
+  if (!length(manifests))
+    return(.readJaspPoolingV1(tables))
+  if (length(manifests) != 1L)
+    stop("Expected one pooling manifest.")
+
+  manifest <- manifests[[1L]]
+  descriptors <- manifest$data
+  if (!identical(manifest$status, "complete") || !is.list(descriptors) || !length(descriptors) ||
+      !all(c("jaspPoolingFormat", "sourceTable", "descriptor") %in% fields(manifest)))
+    stop("The pooling manifest is empty, incomplete, or malformed.")
+  if (!all(vapply(descriptors, function(row) is.list(row) && identical(row$jaspPoolingFormat, "jasp.mi.pooling"), FALSE)))
+    stop("Unsupported pooling manifest format.")
+  tableIds <- vapply(descriptors, function(row) .jaspPoolingString(row$sourceTable, "source table ID"), "")
+  if (anyDuplicated(tableIds))
+    stop("Duplicate pooling metadata for table ", tableIds[anyDuplicated(tableIds)], ".")
+  jobs <- list()
+  for (i in order(tableIds, method = "radix")) {
+    tableId <- tableIds[i]
+    matches <- Filter(function(table) identical(table$name, tableId), tables)
+    if (length(matches) != 1L || !identical(matches[[1L]]$status, "complete"))
+      stop("Expected one completed input table named ", tableId, ".")
+    descriptor <- jsonlite::parse_json(.jaspPoolingString(descriptors[[i]]$descriptor, "pooling descriptor"))
+    if (!is.list(descriptor) || !is.numeric(descriptor[["version"]]) || !isTRUE(descriptor[["version"]] == 2))
+      stop("Unsupported pooling metadata version on table ", tableId, ".")
+    if (!is.list(descriptor$outputs) || !length(descriptor$outputs) || !is.null(names(descriptor$outputs)))
+      stop("Pooling metadata on table ", tableId, " must declare an array of outputs.")
+    for (recipe in descriptor$outputs) {
+      if (!is.list(recipe) || anyDuplicated(names(recipe)) ||
+          !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys")))
+        stop("Invalid pooling output recipe on table ", tableId, ".")
+      id <- .jaspPoolingString(recipe$id, "output ID")
+      if (id %in% names(jobs))
+        stop("Duplicate pooling output ID ", id, ".")
+      jobs[[id]] <- .readJaspPoolingRecipe(matches[[1L]], recipe, id)
+    }
   }
-  tables <- findTables(result$results)
+  jobs
+}
+
+.jaspPoolingNodes <- function(nodes, children) {
+  nodes <- Filter(is.list, nodes)
+  c(nodes, unlist(lapply(nodes, function(node) .jaspPoolingNodes(node[[children]], children)), recursive = FALSE))
+}
+
+.jaspPoolingString <- function(value, label) {
+  if (!is.character(value) || length(value) != 1L || is.na(value) || !nzchar(trimws(value)))
+    stop("Expected a nonempty string for ", label, ".")
+  value
+}
+
+.jaspPoolingNames <- function(values, label, named = FALSE) {
+  if (is.null(values) || !length(values)) return(character())
+  if (!is.list(values) || (named && is.null(names(values))) || (!named && !is.null(names(values))))
+    stop("Invalid pooling ", label, ".")
+  result <- vapply(values, .jaspPoolingString, "", label)
+  ids <- if (named) names(result) else result
+  if (any(!nzchar(trimws(ids))) || anyDuplicated(ids))
+    stop("Duplicate or empty names in pooling ", label, ".")
+  result
+}
+
+.jaspPoolingValue <- function(value, label) {
+  if (length(value) != 1L || is.na(value) ||
+      !(is.character(value) || is.logical(value) || (is.numeric(value) && is.finite(value))))
+    stop("Expected a finite scalar value for ", label, ".")
+  if (is.numeric(value)) as.double(value) else value
+}
+
+.jaspPoolingKey <- function(values) {
+  tokens <- vapply(values, function(x) {
+    if (is.numeric(x)) paste0("n:", sprintf("%a", x + 0))
+    else if (is.logical(x)) paste0("l:", x)
+    else paste0("s:", enc2utf8(x))
+  }, "")
+  as.character(jsonlite::toJSON(unname(tokens)))
+}
+
+.readJaspPoolingRecipe <- function(table, recipe, id) {
+  rule <- .jaspPoolingString(recipe$rule, "pooling rule")
+  kind <- .jaspPoolingRules[[rule]]
+  if (is.null(kind))
+    stop("Unsupported pooling rule ", rule, " for ", id, ".")
+  keys <- .jaspPoolingNames(recipe$keys, "keys")
+  identity <- .jaspPoolingNames(recipe$identity, "identity columns")
+  inputs <- .jaspPoolingNames(recipe$inputs, "input bindings", named = TRUE)
+  carry <- .jaspPoolingNames(recipe$carry, "carry columns", named = TRUE)
+  columns <- .jaspPoolingNames(recipe$columns, "output columns", named = TRUE)
+  if (!length(keys) || !setequal(names(inputs), kind$inputs) || !length(columns) ||
+      !all(columns %in% names(kind$statistics)) || length(intersect(names(carry), names(columns))))
+    stop("Invalid keys, input bindings, or output columns for ", id, ".")
+
+  where <- recipe$where
+  if (!is.null(where)) {
+    if (!is.list(where) || length(where) != 2L || !setequal(names(where), c("field", "value")))
+      stop("Invalid pooling row selector for ", id, ".")
+    where <- list(field = .jaspPoolingString(where$field, "selector field"),
+                  value = .jaspPoolingValue(where$value, "selector value"))
+  }
+  fields <- vapply(table$schema$fields, `[[`, "", "name")
+  missing <- setdiff(c(keys, identity, inputs, carry, where$field), fields)
+  if (length(missing))
+    stop("Input table ", table$name, " for ", id, " is missing declared columns: ", paste(missing, collapse = ", "), ".")
+
+  rows <- table$data
+  getValues <- function(row, fields) lapply(fields, function(field) .jaspPoolingValue(row[[field]], field))
+  if (!is.null(where))
+    rows <- Filter(function(row) identical(getValues(row, where$field)[[1L]], where$value), rows)
+  keyIds <- vapply(rows, function(row) .jaspPoolingKey(getValues(row, keys)), "", USE.NAMES = FALSE)
+  if (anyDuplicated(keyIds))
+    stop("Duplicate row key for ", id, ".")
+  expected <- recipe$expectedKeys
+  if (!is.null(expected)) {
+    if (!is.list(expected) || !is.null(names(expected)))
+      stop("Invalid expected row keys for ", id, ".")
+    expected <- vapply(expected, function(key) {
+      if (!is.list(key) || !is.null(names(key)) || length(key) != length(keys))
+        stop("Invalid expected row key for ", id, ".")
+      .jaspPoolingKey(lapply(key, .jaspPoolingValue, label = "expected row key"))
+    }, "")
+    if (anyDuplicated(expected) || !setequal(keyIds, expected))
+      stop("Missing or unexpected row keys for ", id, ".")
+  } else {
+    expected <- sort(keyIds, method = "radix")
+  }
+  rows <- rows[match(expected, keyIds)]
+
+  operands <- lapply(rows, function(row) {
+    values <- getValues(row, inputs)
+    if (!is.numeric(values$completeDf) || values$completeDf <= 0)
+      stop("Complete-data degrees of freedom must be positive for ", id, ".")
+    if (rule == "rubinScalar") {
+      if (!is.numeric(values$estimate) || !is.numeric(values$stdError) || values$stdError <= 0)
+        stop("Expected a numeric estimate and positive standard error for ", id, ".")
+    } else {
+      values <- .readJaspJointOperands(values, id)
+    }
+    values$identity <- getValues(row, identity)
+    values
+  })
+
+  bindingOrder <- function(x) if (length(x)) x[order(names(x), method = "radix")] else x
+  declaration <- list(version = 2L, table = table$name, rule = rule, keys = keys,
+                      identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
+                      columns = bindingOrder(columns), where = where,
+                      expectedKeys = if (!is.null(recipe$expectedKeys)) expected)
+  list(declaration = declaration, keys = expected, rows = operands, rule = rule, columns = columns,
+       carry = lapply(carry, function(field) {
+         if (length(rows)) return(unlist(lapply(rows, function(row) getValues(row, field)), use.names = FALSE))
+         type <- table$schema$fields[[match(field, fields)]]$type
+         if (identical(type, "integer")) integer() else if (isTRUE(type %in% c("number", "pvalue"))) numeric() else character()
+       }))
+}
+
+.readJaspJointOperands <- function(values, id) {
+  array <- function(value, label) {
+    result <- jsonlite::parse_json(.jaspPoolingString(value, label))
+    if (!is.list(result) || !is.null(names(result)))
+      stop("Expected a JSON array for ", label, " in ", id, ".")
+    result
+  }
+  number <- function(value) {
+    if (!is.numeric(value) || length(value) != 1L || !is.finite(value))
+      stop("Invalid numerical joint-test operand for ", id, ".")
+    value
+  }
+  terms <- .jaspPoolingNames(array(values$termIds, "tested term IDs"), "tested term IDs")
+  k <- length(terms)
+  q <- vapply(array(values$estimates, "joint estimates"), number, 0)
+  u <- array(values$covariance, "joint covariance")
+  if (!k || length(q) != k || length(u) != k)
+    stop("Joint estimates and covariance must match the tested terms for ", id, ".")
+  u <- t(vapply(u, function(row) {
+    if (!is.list(row) || !is.null(names(row)) || length(row) != k)
+      stop("Incomplete joint covariance matrix for ", id, ".")
+    vapply(row, number, 0)
+  }, numeric(k)))
+  if (any(diag(u) <= 0))
+    stop("Joint covariance must have positive variances for ", id, ".")
+  correlation <- .scaleJaspCovariance(u, sqrt(diag(u)))
+  if (!isSymmetric(correlation) || inherits(try(chol(correlation), silent = TRUE), "try-error"))
+    stop("Joint covariance must be symmetric and positive definite for ", id, ".")
+  order <- order(terms, method = "radix")
+  list(termIds = terms[order], estimates = q[order], covariance = u[order, order, drop = FALSE],
+       completeDf = values$completeDf)
+}
+
+# Compatibility for unmarked version 1 linear regression envelopes.
+.readJaspPoolingV1 <- function(tables) {
   readRows <- function(id, strings, numbers = character()) {
     matches <- Filter(function(table) isTRUE(grepl(paste0("(^|_)", id, "$"), table$name)), tables)
     if (length(matches) != 1L || identical(matches[[1L]]$status, "error"))
-      stop("Expected one successful pooling table ", id, ". Run the analysis with pooling data enabled.")
+      stop("No pooling metadata descriptor or complete version 1 pooling tables were found.")
     table <- matches[[1L]]
     types <- stats::setNames(c(rep(list(""), length(strings)), rep(list(0), length(numbers))),
                             c(strings, numbers))
@@ -132,6 +317,8 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   }
   models <- readRows("miModels", c("analysis", "modelId", "model", "scale", "specification", "hypothesisIds"),
                      c("schemaVersion", "modelOrder", "completeDf", "coefficientCount"))
+  if (!nrow(models) || !all(models$schemaVersion == 1))
+    stop("No pooling metadata descriptor was found. Only version 1 envelopes can be read without a descriptor.")
   terms <- readRows("miCoefficients", c("modelId", "termId", "name"), c("termOrder", "estimate", "stdError"))
   covariance <- readRows("miCovariance", c("modelId", "rowTermId", "columnTermId"), "covariance")
   tests <- readRows("miHypotheses", c("hypothesisId", "role", "modelId", "referenceModelId", "termIds"),
@@ -139,7 +326,7 @@ poolJaspResults <- function(results, conf.level = 0.95) {
 
   if (!nrow(models) || anyDuplicated(models$modelId) || anyDuplicated(models$modelOrder) ||
       length(unique(models$analysis)) != 1L ||
-      !all(models$schemaVersion == 1 & models$scale == "unstandardized") ||
+      !all(models$scale == "unstandardized") ||
       !all(is.finite(models$completeDf) & models$completeDf > 0 & models$completeDf %% 1 == 0) ||
       !all(c(terms$modelId, covariance$modelId, tests$modelId) %in% models$modelId))
     stop("Invalid model metadata or complete-data degrees of freedom.")
@@ -190,5 +377,40 @@ poolJaspResults <- function(results, conf.level = 0.95) {
       stop("Invalid coefficient membership or degrees of freedom for hypothesis ", tests$hypothesisId[i], ".")
     sort(ids)
   })
-  list(specifications = models[names(models) != "model"], models = byModel, hypotheses = tests)
+  job <- function(rule, rows, keys, columns, carry) {
+    list(declaration = list(version = 1L), rule = rule, rows = rows, keys = keys,
+         columns = columns, carry = carry)
+  }
+  identity <- function(id) as.list(models[id, setdiff(names(models), "model")])
+  scalars <- do.call(rbind, lapply(byModel, function(model) {
+    data.frame(model = model$label, model$coefficients)
+  }))
+  scalarRows <- lapply(seq_len(nrow(scalars)), function(i) {
+    row <- scalars[i, ]
+    list(estimate = row$estimate, stdError = row$stdError, completeDf = byModel[[row$modelId]]$completeDf,
+         identity = identity(row$modelId))
+  })
+  scalarKeys <- vapply(seq_len(nrow(scalars)), function(i) .jaspPoolingKey(as.list(scalars[i, c("modelId", "termId")])), "")
+  coefficients <- job("rubinScalar", scalarRows, scalarKeys,
+                      c(unstandCoeff = "estimate", SE = "se", t = "t", df = "df", p = "p", lower = "lower", upper = "upper"),
+                      as.list(scalars[c("model", "modelId", "name", "termId")]))
+  joint <- function(role) {
+    selected <- tests[tests$role == role, ]
+    rows <- lapply(seq_len(nrow(selected)), function(i) {
+      test <- selected[i, ]
+      model <- byModel[[test$modelId]]
+      terms <- test$termIds[[1L]]
+      idx <- match(terms, model$coefficients$termId)
+      covariance <- model$covariance[terms, terms, drop = FALSE]
+      if (length(terms) == 1L)
+        covariance[1L, 1L] <- model$coefficients$stdError[idx]^2
+      list(termIds = terms, estimates = model$coefficients$estimate[idx], covariance = covariance,
+           completeDf = model$completeDf, identity = c(identity(test$modelId), reference = test$referenceModelId))
+    })
+    carry <- as.list(selected[c("modelId", "hypothesisId", "referenceModelId")])
+    carry <- c(list(model = vapply(selected$modelId, function(id) byModel[[id]]$label, "", USE.NAMES = FALSE)), carry)
+    statistics <- c("F", "df1", "df2", "p", "method")
+    job("jointZero", rows, selected$hypothesisId, stats::setNames(statistics, statistics), carry)
+  }
+  list(coefficients = coefficients, overall = joint("overall"), blockChange = joint("blockChange"))
 }

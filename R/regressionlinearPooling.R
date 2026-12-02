@@ -15,7 +15,8 @@
   models <- coefficients <- covariance <- vector("list", length(model))
   hypotheses <- data.frame(
     hypothesisId = character(), role = character(), modelId = character(),
-    referenceModelId = character(), termIds = character(), df1 = integer(), df2 = integer()
+    referenceModelId = character(), termIds = character(), df1 = integer(), df2 = integer(),
+    model = character(), specification = character(), estimates = character(), covariance = character()
   )
 
   previousIds <- character()
@@ -33,7 +34,7 @@
       .quitAnalysis(gettext("Multiple-imputation pooling requires distinct coefficient identifiers within each model."))
 
     models[[i]] <- data.frame(
-      schemaVersion = 1L, analysis = "RegressionLinear", modelId = ids[i],
+      schemaVersion = 2L, analysis = "RegressionLinear", modelId = ids[i],
       model = model[[i]]$title, modelOrder = model[[i]]$number,
       scale = "unstandardized", completeDf = df, coefficientCount = length(termIds),
       specification = .linregPoolingSpecification(fit, options)
@@ -42,7 +43,8 @@
     labels[termIds == "(Intercept)"] <- gettext("(Intercept)")
     coefficients[[i]] <- data.frame(
       modelId = ids[i], termId = termIds, name = labels, termOrder = seq_along(termIds),
-      estimate = unname(estimates), stdError = unname(model[[i]]$summary$coefficients[, "Std. Error"])
+      estimate = unname(estimates), stdError = unname(model[[i]]$summary$coefficients[, "Std. Error"]),
+      completeDf = df, model = models[[i]]$model, specification = models[[i]]$specification
     )
     dimnames(within) <- list(termIds, termIds)
     covariance[[i]] <- data.frame(
@@ -54,7 +56,10 @@
       data.frame(
         hypothesisId = paste(ids[i], role, sep = ":"), role = role, modelId = ids[i],
         referenceModelId = referenceId, termIds = as.character(jsonlite::toJSON(tested)),
-        df1 = length(tested), df2 = df
+        df1 = length(tested), df2 = df, model = models[[i]]$model,
+        specification = models[[i]]$specification,
+        estimates = as.character(jsonlite::toJSON(unname(estimates[match(tested, termIds)]), digits = NA)),
+        covariance = as.character(jsonlite::toJSON(unname(within[tested, tested, drop = FALSE]), digits = NA))
       )
     }
 
@@ -79,10 +84,38 @@
     previousDesign <- design
   }
 
+  coefficients <- do.call(rbind, coefficients)
+  coefficientRule <- list(
+    id = "coefficients", rule = "rubinScalar", keys = list("modelId", "termId"),
+    identity = list("specification"),
+    expectedKeys = unname(Map(list, coefficients$modelId, coefficients$termId)),
+    inputs = list(estimate = "estimate", stdError = "stdError", completeDf = "completeDf"),
+    carry = list(model = "model", modelId = "modelId", name = "name", termId = "termId"),
+    columns = list(unstandCoeff = "estimate", SE = "se", t = "t", df = "df", p = "p",
+                   lower = "lower", upper = "upper")
+  )
+  hypothesisRule <- function(role) {
+    list(
+      id = role, rule = "jointZero", keys = list("hypothesisId"),
+      identity = list("specification", "modelId", "referenceModelId"),
+      where = list(field = "role", value = role),
+      expectedKeys = unname(lapply(hypotheses$hypothesisId[hypotheses$role == role], list)),
+      inputs = list(termIds = "termIds", estimates = "estimates", covariance = "covariance", completeDf = "df2"),
+      carry = list(model = "model", modelId = "modelId", hypothesisId = "hypothesisId",
+                   referenceModelId = "referenceModelId"),
+      columns = list(F = "F", df1 = "df1", df2 = "df2", p = "p", method = "method")
+    )
+  }
+
   .linregSetPoolingTable(modelContainer, "miModels", gettext("Pooling Data - Models"), do.call(rbind, models), 19)
-  .linregSetPoolingTable(modelContainer, "miCoefficients", gettext("Pooling Data - Coefficients"), do.call(rbind, coefficients), 20)
+  .linregSetPoolingTable(modelContainer, "miCoefficients", gettext("Pooling Data - Coefficients"), coefficients, 20)
   .linregSetPoolingTable(modelContainer, "miCovariance", gettext("Pooling Data - Coefficient Covariance"), do.call(rbind, covariance), 21)
   .linregSetPoolingTable(modelContainer, "miHypotheses", gettext("Pooling Data - Hypotheses"), hypotheses, 22)
+  manifest <- rbind(
+    .jaspPoolingBinding("modelContainer_miCoefficients", coefficientRule),
+    .jaspPoolingBinding("modelContainer_miHypotheses", hypothesisRule("overall"), hypothesisRule("blockChange"))
+  )
+  .linregSetPoolingTable(modelContainer, "poolingManifest", gettext("Pooling Data - Table Metadata"), manifest, 23)
 }
 
 .linregPoolingSpecification <- function(fit, options) {

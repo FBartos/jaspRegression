@@ -15,7 +15,7 @@ The ozone example tests a single slope. The cholesterol example adds a three-lev
 
 1. Impute once with mice. Run the fixed regression on each completed dataset using the module's syntax wrapper and the jaspSyntax form parser.
 2. With `miPooling = TRUE`, the analysis adds companion tables to its regular output. They store model identity and complete-data df, unrounded coefficient estimates and SEs, keyed covariance entries including the intercept, and the coefficients tested by each overall or consecutive-block hypothesis.
-3. The separate `poolJaspResults.R` file pools the saved results. It returns R data frames for coefficients, overall model tests, and changes between consecutive models, using JASP column names. A one-df test uses the squared pooled coefficient t and its Barnard?Rubin df. A multi-df test uses finite-df D1.
+3. The separate `poolJaspResults.R` file pools the saved results. It returns R data frames for coefficients, overall model tests, and changes between consecutive models, using JASP column names. A one-df test uses the squared pooled coefficient t and its Barnard-Rubin df. A multi-df test uses finite-df D1.
 4. Compare with `mice::pool()` and `mice::D1()` on exactly the same completed data. Selection, bootstrap coefficients, and optimization are disabled for the prototype. Fit indices, descriptives, and diagnostic plots are available in individual runs only.
 
 Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save `jaspResults` with `saveRDS()` and pass the result of `readRDS()` to `poolJaspResults()`.

@@ -86,4 +86,14 @@ rescaled <- poolTables(scaledRuns)
 expect_equal(rescaled$overall, original$overall, tolerance = 1e-10)
 expect_equal(rescaled$blockChange, original$blockChange, tolerance = 1e-10)
 
+# Feed the pooler the native result JSON as well as the parsed JASP tables.
+rawResults <- lapply(seq_along(scaledRuns), function(i) {
+  jaspSyntax::clearDatasetState()
+  result <- jaspRegression::RegressionLinear(data = mice::complete(cholesterol$imp, i),
+    dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
+    modelTerms = cholesterol$models, miPooling = TRUE)
+  result$.__enclos_env__$private$getResults()
+})
+expect_equal(poolTables(rawResults), original, tolerance = 1e-10)
+
 cat("Both examples and all table-pooling checks passed.\n")

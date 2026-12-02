@@ -79,6 +79,20 @@ checkFit(ozoneNative$modelContainer_summaryTable$data[[2]], ozone$fits)
 checkBeta(ozoneNative$modelContainer_coeffTable$data[[3]],
           with(ozone$imp, lm(scale(Ozone) ~ scale(Temp))), "scale(Temp)")
 
+# JASP standardizes a continuous interaction using the SD of the product.
+interactionModel <- list(list(name = "model0", title = "Temperature by wind",
+  components = list("Temp", "Wind", c("Temp", "Wind"))))
+interactionRuns <- lapply(seq_len(ozone$imp$m), function(i) {
+  dat <- mice::complete(ozone$imp, i)
+  jaspTools::runAnalysisSyntax(
+    jaspRegression::RegressionLinear(data = dat, dependent = ~ Ozone, covariates = ~ Temp + Wind,
+      modelTerms = interactionModel, miPooling = TRUE), view = FALSE, quiet = TRUE
+  )[c("status", "results")]
+})
+interactionFits <- with(ozone$imp, lm(scale(Ozone) ~ scale(Temp) + scale(Wind) + scale(I(Temp * Wind))))
+interactionTable <- ozone$poolJaspAnalysis(interactionRuns)$results$modelContainer$collection$modelContainer_coeffTable
+checkBeta(interactionTable$data[[4]], interactionFits, "scale(I(Temp * Wind))")
+
 # A missing standardized cell in one imputation leaves only that estimate blank.
 partial <- ozone$jaspResults
 partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data[[3]]$standCoeff <- NULL

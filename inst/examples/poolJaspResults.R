@@ -45,8 +45,11 @@ poolJaspResults <- function(results, conf.level = 0.95) {
     kinds <- handler$statistics
     computed <- lapply(job$columns, function(statistic) {
       values <- vapply(pooled, `[[`, kinds[[statistic]], statistic)
-      if (is.numeric(values) && any(!is.finite(values)))
-        stop("The requested statistic ", statistic, " is outside the numerical range for ", id, ".", call. = FALSE)
+      if (is.numeric(values)) {
+        unavailable <- isTRUE(handler$allowMissing) & is.na(values) & !is.nan(values)
+        if (any(!is.finite(values) & !unavailable))
+          stop("The requested statistic ", statistic, " is outside the numerical range for ", id, ".", call. = FALSE)
+      }
       values
     })
     as.data.frame(c(job$carry, computed), optional = TRUE)
@@ -210,6 +213,18 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   if (is.numeric(value)) as.double(value) else value
 }
 
+.jaspPoolingOptionalNumber <- function(value, label) {
+  if (is.null(value) || (length(value) == 1L &&
+      ((is.atomic(value) && is.na(value)) ||
+       (is.numeric(value) && !is.finite(value)) ||
+       (is.character(value) && value %in% c("", ".", "NaN", "null", "Inf", "-Inf", "\u221e", "-\u221e")))))
+    return(NA_real_)
+  value <- .jaspPoolingValue(value, label)
+  if (!is.numeric(value))
+    stop("Expected a numeric value or an unavailable cell for ", label, ".")
+  value
+}
+
 .jaspPoolingKey <- function(values) {
   tokens <- vapply(values, function(x) {
     if (is.numeric(x)) paste0("n:", sprintf("%a", x + 0))
@@ -277,8 +292,10 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   rows <- rows[match(expected, keyIds)]
 
   operands <- lapply(rows, function(row) {
-    values <- getValues(row, inputs)
-    if (!is.numeric(values$completeDf) || values$completeDf <= 0)
+    values <- Map(function(field, optional) {
+      if (optional) .jaspPoolingOptionalNumber(row[[field]], field) else .jaspPoolingValue(row[[field]], field)
+    }, inputs, names(inputs) %in% kind$optionalInputs)
+    if ("completeDf" %in% kind$inputs && (!is.numeric(values$completeDf) || values$completeDf <= 0))
       stop("Complete-data degrees of freedom must be positive for ", id, ".")
     values <- kind$read(values, id)
     values$identity <- getValues(row, identity)
@@ -349,6 +366,33 @@ poolJaspResults <- function(results, conf.level = 0.95) {
     inputs = c("termIds", "estimates", "covariance", "completeDf"),
     statistics = list(F = 0, df1 = 0L, df2 = 0, p = 0, method = ""),
     read = .readJaspJointOperands, pool = .poolJaspJoint
+  ),
+  meanPoint = list(
+    inputs = "estimate", optionalInputs = "estimate", allowMissing = TRUE,
+    statistics = list(estimate = 0),
+    read = function(values, id) values,
+    pool = function(rows, df, level, label) {
+      list(estimate = mean(vapply(rows, `[[`, 0, "estimate")))
+    }
+  ),
+  fisherR2 = list(
+    inputs = "R2", allowMissing = TRUE,
+    statistics = list(R = 0, R2 = 0),
+    read = function(values, id) {
+      if (!is.numeric(values$R2) || values$R2 < 0 || values$R2 > 1)
+        stop("Expected R-squared between zero and one for ", id, ".")
+      values
+    },
+    pool = function(rows, df, level, label) {
+      r2 <- vapply(rows, `[[`, 0, "R2")
+      if (any(r2 == 1)) {
+        r <- if (all(r2 == 1)) 1 else NA_real_
+      } else {
+        # atanh(sqrt(r2)) in a form that avoids subtracting a rounded square root from 1.
+        r <- tanh(mean(log1p(sqrt(r2)) - log1p(-r2) / 2))
+      }
+      list(R = r, R2 = r^2)
+    }
   )
 )
 

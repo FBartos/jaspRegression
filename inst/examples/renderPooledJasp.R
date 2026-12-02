@@ -116,9 +116,10 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
       valuesToWrite <- values[[mapping[[column]]]]
       field <- fields[[match(column, columns)]]
       fractional[[column]] <<- fractional[[column]] ||
-        (is.numeric(valuesToWrite) && any(valuesToWrite != trunc(valuesToWrite)))
+        (is.numeric(valuesToWrite) && any(valuesToWrite != trunc(valuesToWrite), na.rm = TRUE))
       for (i in seq_along(target)) {
         value <- valuesToWrite[[i]]
+        if (is.na(value)) next
         if (identical(field$type, "mixed")) {
           layout <- source[[target[i]]][[column]]
           if (!is.list(layout)) layout <- list(type = if (is.numeric(value)) "number" else "string")

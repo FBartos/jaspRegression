@@ -35,7 +35,7 @@
 
     hypothesis <- function(role, tested, referenceId = "") {
       if (!length(tested))
-        return(list(.miRole = "skip", .miModelId = ids[i]))
+        return(c(fields, list(.miRole = "skip")))
       index <- match(tested, termIds)
       selected <- within[index, index, drop = FALSE]
       if (length(tested) == 1L)
@@ -83,7 +83,12 @@
     )
     if (isTRUE(options$coefficientCi))
       coefficientRule$display$confLevel <- options$coefficientCiLevel
-    coefficients[[1L]][[1L]]$.miPooling <- .jaspPoolingDescriptor(coefficientRule)
+    standardizedRule <- c(coefficientRule[c("keys", "identity", "expectedKeys", "carry")], list(
+      id = "standardized", rule = "meanPoint", inputs = list(estimate = "standCoeff"),
+      columns = list(standCoeff = "estimate"),
+      display = list(labels = list("model", "name"), cells = list(standCoeff = "standCoeff"))
+    ))
+    coefficients[[1L]][[1L]]$.miPooling <- .jaspPoolingDescriptor(coefficientRule, standardizedRule)
   }
 
   hypothesisRule <- function(role, rows, display) {
@@ -101,9 +106,19 @@
       display = display
     )
   }
-  blockChange[[1L]]$.miPooling <- .jaspPoolingDescriptor(hypothesisRule("blockChange", blockChange, list(
+  summaryRules <- list(hypothesisRule("blockChange", blockChange, list(
     labels = list("model"), cells = list(Fc = "F", df1 = "df1", df2 = "df2", p = "p")
   )))
+  if (isTRUE(options$interceptTerm) && identical(options$weights, "")) {
+    summaryRules[[2L]] <- list(
+      id = "modelFit", rule = "fisherR2", keys = list(".miModelId"),
+      identity = list(".miSpecification", ".miCompleteDf"),
+      expectedKeys = unname(lapply(ids, list)), inputs = list(R2 = "R2"),
+      carry = list(model = "model", modelId = ".miModelId"), columns = list(R = "R", R2 = "R2"),
+      display = list(labels = list("model"), cells = list(R = "R", R2 = "R2"))
+    )
+  }
+  blockChange[[1L]]$.miPooling <- do.call(.jaspPoolingDescriptor, summaryRules)
   anovaRows <- if (isTRUE(options$modelFit)) .linregGetIndicesOfModelsWithPredictors(model, options)
   if (length(anovaRows)) {
     overall[[anovaRows[1L]]]$.miPooling <- .jaspPoolingDescriptor(hypothesisRule("overall", overall[anovaRows], list(

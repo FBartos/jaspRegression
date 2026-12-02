@@ -6,7 +6,7 @@ source("R/poolingMetadata.R", local = TRUE)
 imp <- mice(nhanes2, m = 5, maxit = 5, seed = 127, printFlag = FALSE)
 measures <- c("bmi", "chl")
 recipe <- list(
-  id = "pooledMeans", rule = "rubinScalar", keys = list("measure"), identity = list("unit"),
+  id = "pooledMeans", rule = "rubinScalar", keys = "measure", identity = "unit",
   inputs = list(estimate = "average", stdError = "samplingSE", completeDf = "residualDf"),
   carry = list(variable = "measure", unit = "unit"),
   columns = list(mean = "estimate", SE = "se", df = "df", lower = "lower", upper = "upper")

@@ -43,7 +43,12 @@ poolJaspResults <- function(results, conf.level = 0.95) {
       handler$pool(rows, rows[[1L]]$completeDf, conf.level, paste(id, job$keys[i]))
     })
     kinds <- handler$statistics
-    computed <- lapply(job$columns, function(statistic) vapply(pooled, `[[`, kinds[[statistic]], statistic))
+    computed <- lapply(job$columns, function(statistic) {
+      values <- vapply(pooled, `[[`, kinds[[statistic]], statistic)
+      if (is.numeric(values) && any(!is.finite(values)))
+        stop("The requested statistic ", statistic, " is outside the numerical range for ", id, ".", call. = FALSE)
+      values
+    })
     as.data.frame(c(job$carry, computed), optional = TRUE)
   })
   stats::setNames(out, names(reference))
@@ -64,12 +69,14 @@ poolJaspResults <- function(results, conf.level = 0.95) {
     stop("Scalar pooling is undefined for ", label, ".", call. = FALSE)
   se <- sqrt(pooled$t) * scale
   t <- estimate / se
-  margin <- stats::qt((1 - conf.level) / 2, pooled$df, lower.tail = FALSE) * se
-  if (!all(is.finite(c(t, estimate - margin, estimate + margin))))
-    stop("Scalar inference is outside the numerical range for ", label, ".", call. = FALSE)
-  list(estimate = estimate, se = se, t = t, df = pooled$df,
-       p = 2 * stats::pt(abs(t), pooled$df, lower.tail = FALSE),
-       lower = estimate - margin, upper = estimate + margin)
+  result <- list(estimate = estimate, se = se, t = t, df = pooled$df,
+                 p = 2 * stats::pt(abs(t), pooled$df, lower.tail = FALSE))
+  if (!is.null(conf.level)) {
+    margin <- stats::qt((1 - conf.level) / 2, pooled$df, lower.tail = FALSE) * se
+    result$lower <- estimate - margin
+    result$upper <- estimate + margin
+  }
+  result
 }
 
 .poolJaspJoint <- function(rows, completeDf, conf.level, label) {
@@ -77,7 +84,7 @@ poolJaspResults <- function(results, conf.level = 0.95) {
   if (k == 1L) {
     scalar <- .poolJaspScalar(vapply(rows, function(row) row$estimates[1L], 0),
                               vapply(rows, function(row) sqrt(row$covariance[1L, 1L]), 0),
-                              completeDf, conf.level, label)
+                              completeDf, NULL, label)
     f <- scalar$t^2
     if (!is.finite(f))
       stop("The joint test is outside the numerical range for ", label, ".", call. = FALSE)

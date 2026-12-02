@@ -20,7 +20,7 @@ The ozone example tests a single slope. The cholesterol example adds a three-lev
 4. Compare with `mice::pool()` and `mice::D1()` on exactly the same completed data. Selection, bootstrap coefficients, and optimization are disabled for the prototype. Fit indices, descriptives, and diagnostic plots are available in individual runs only.
 
 Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save `jaspResults` with `saveRDS()` and pass the result of `readRDS()` to `poolJaspResults()`.
-With very few imputations, the finite-df D1 reference can be undefined. The pooler reports the affected test in that case. Its numerical D1 routine is the one used by the tested version of mitml.
+The finite-df D1 calculation follows the tested versions of mice and mitml. With very few imputations its denominator df can be degenerate. For example, with three imputations and a two-parameter hypothesis the routine returns 4 regardless of the data. The pooler preserves finite positive results for parity with mice and reports an error for an undefined F or denominator df.
 
 ## Declaring a poolable table
 

@@ -58,8 +58,8 @@
         referenceModelId = referenceId, termIds = as.character(jsonlite::toJSON(tested)),
         df1 = length(tested), df2 = df, model = models[[i]]$model,
         specification = models[[i]]$specification,
-        estimates = as.character(jsonlite::toJSON(unname(estimates[match(tested, termIds)]), digits = NA)),
-        covariance = as.character(jsonlite::toJSON(unname(within[tested, tested, drop = FALSE]), digits = NA))
+        estimates = as.character(jsonlite::toJSON(unname(estimates[match(tested, termIds)]), digits = I(17))),
+        covariance = as.character(jsonlite::toJSON(unname(within[tested, tested, drop = FALSE]), digits = I(17)))
       )
     }
 

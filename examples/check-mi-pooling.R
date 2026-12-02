@@ -54,9 +54,14 @@ introText <- function(report) {
 }
 expect_match(introText(cholesterol$pooledAnalysis), "Pooled results based on 20 imputations.", fixed = TRUE)
 expect_match(introText(ozone$pooledAnalysis), "Pooled results based on 10 imputations.", fixed = TRUE)
+legendLabels <- vapply(cholesterol$.jaspPoolingLegend, `[[`, "", "label")
+for (table in native) {
+  notes <- vapply(table$footnotes, `[[`, "", "text")
+  expect_false(any(notes %in% legendLabels))
+}
+expect_match(introText(cholesterol$pooledAnalysis), legendLabels[["D1"]], fixed = TRUE)
 cellSymbols <- function(table, i, column) {
-  indices <- unlist(table$data[[i]]$.footnotes[[column]], use.names = FALSE)
-  vapply(table$footnotes[indices + 1L], `[[`, "", "symbol")
+  unlist(table$data[[i]]$.footnotes[[column]], use.names = FALSE)
 }
 expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "F"))
 expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 5L, "df"))

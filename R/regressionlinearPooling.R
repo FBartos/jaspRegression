@@ -116,7 +116,6 @@
          display = list(labels = list("model"), cells = setNames(list(field), field)))
   }
   summaryRules$rmse <- summaryPoint("residualScale", "rmsPoint", "RMSE")
-  summaryRules$rmse$display$note <- "RMSE is the square root of the average within-imputation residual variance."
   if (isTRUE(options$interceptTerm) && identical(options$weights, "")) {
     summaryRules$rSquared <- list(
       id = "modelFit", rule = "fisherR2", keys = list(".miModelId"),
@@ -126,7 +125,6 @@
       display = list(labels = list("model"), cells = list(R = "R", R2 = "R2"))
     )
     summaryRules$adjusted <- summaryPoint("adjustedFit", "adjustedFisherR2", "adjR2")
-    summaryRules$adjusted$display$note <- "Adjusted R-squared uses Fisher z pooling of signed square roots."
   }
   blockChange[[1L]]$.miPooling <- do.call(.jaspPoolingDescriptor, unname(summaryRules))
   anovaRows <- if (isTRUE(options$modelFit)) .linregGetIndicesOfModelsWithPredictors(model, options)
@@ -138,7 +136,7 @@
            identity = list(".miSpecification", ".miCompleteDf", "df"), inputs = list(estimate = field),
            carry = list(modelId = ".miModelId", row = ".miRow"), columns = setNames(list("estimate"), field),
            display = list(labels = list("model", "cases"), cells = setNames(list(field), field),
-                          note = "Sums and mean squares are averages across imputations. The residual df belongs to the pooled F test. Dividing the displayed mean squares does not give the pooled F, and dividing regression by total sums of squares does not give the pooled R-squared."))
+                          note = "SS and MS are averages across imputations. The df on the Residual row is the denominator df for the pooled F test."))
     }
     overallRule <- hypothesisRule("overall", overall[anovaRows], list(
       labels = list("model", "cases"), cells = list(F = "F", p = "p", df = "df1"),

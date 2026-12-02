@@ -233,15 +233,14 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
   methods <- intersect(names(.jaspPoolingLegend), as.vector(cellMethods))
   footnotes <- as.list(table[["footnotes"]])
   for (method in methods) {
-    index <- length(footnotes)
-    legend <- .jaspPoolingLegend[[method]]
-    footnotes[[index + 1L]] <- list(symbol = legend$symbol, text = legend$label)
+    # JASP accepts a literal cell marker alongside indices into the table's own notes.
+    symbol <- .jaspPoolingLegend[[method]]$symbol
     cells <- which(cellMethods == method, arr.ind = TRUE)
     for (i in seq_len(nrow(cells))) {
       row <- cells[i, "row"]
       col <- columns[cells[i, "col"]]
       notes <- rows[[row]][[".footnotes"]]
-      notes[[col]] <- c(as.list(notes[[col]]), list(as.integer(index)))
+      notes[[col]] <- c(as.list(notes[[col]]), list(symbol))
       rows[[row]][[".footnotes"]] <- notes
     }
   }

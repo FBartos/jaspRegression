@@ -1,13 +1,13 @@
 # Multiple-imputation regression prototype
 
-Install this branch of jaspRegression into the R library you use for headless JASP analyses. The examples were tested with R 4.5.2, jaspBase 0.20.6, jaspSyntax 1.4.7, jaspTools 0.21.0, mice 3.19.0, and mitml 0.4.5.
-
-From the branch root, run either example in R:
+Open R 4.5.2 in the root of this jaspRegression branch and source either example.
 
 ```r
 source("inst/examples/mi-ozone.R")
 source("inst/examples/mi-cholesterol.R")
 ```
+
+Each script activates the project's renv environment, restores the dependencies it needs from `renv.lock`, and runs the module from this checkout. The first run can take several minutes while it downloads packages and sets up the jaspTools resources. Later runs reuse the project library. On Windows, building packages from source requires Rtools45.
 
 The ozone example tests a single slope. The cholesterol example adds a three-level age factor after BMI. Both scripts print the JASP and mice results together and leave the completed-data analyses in `jaspResults`. Run `source("examples/check-mi-pooling.R")` for the numerical comparisons and row-alignment checks.
 
@@ -20,3 +20,5 @@ The ozone example tests a single slope. The cholesterol example adds a three-lev
 
 Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save `jaspResults` with `saveRDS()` and pass the result of `readRDS()` to `poolJaspResults()`.
 With very few imputations, the finite-df D1 reference can be undefined. The pooler reports the affected test in that case. Its numerical D1 routine is the one used by the tested version of mitml.
+
+The pooler searches the result tree for four companion table IDs: `miModels`, `miCoefficients`, `miCovariance`, and `miHypotheses`. Their rows identify the estimates and hypotheses to pool. Version 1 implements the pooling rules and output columns in R. Adding a value-type annotation to another JASP table does not register it for pooling.

@@ -1,8 +1,6 @@
 # Does mean ozone concentration increase with temperature?
-# Install this jaspRegression branch and jaspTools >= 0.21.0 before running.
-library(jaspTools)
-library(mice)
-source(system.file("examples", "poolJaspResults.R", package = "jaspRegression", mustWork = TRUE), local = TRUE)
+source("inst/examples/mi-setup.R", local = TRUE)
+source("inst/examples/poolJaspResults.R", local = TRUE)
 
 # Use wind as an additional predictor when imputing the missing ozone readings.
 imp <- mice(airquality[c("Ozone", "Temp", "Wind")], m = 10, seed = 804, printFlag = FALSE)

@@ -1,8 +1,9 @@
-# Run after installing this branch. Each example displays JASP and mice results.
+# Run from the module root to check both examples.
+source("inst/examples/mi-setup.R", local = TRUE)
 library(testthat)
 runExample <- function(file) {
   env <- new.env(parent = globalenv())
-  sys.source(system.file("examples", file, package = "jaspRegression", mustWork = TRUE), envir = env)
+  sys.source(file.path("inst/examples", file), envir = env)
   env
 }
 

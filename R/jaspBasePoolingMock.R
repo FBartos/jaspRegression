@@ -177,10 +177,29 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   length(data) > 0L
 }
 
+.miTableFieldTypes <- c(
+  .miPooling = "string", .miModels = "string", .miPerFitFootnotes = "string",
+  .miModelId = "string", .miTermId = "string", .miCompleteDf = "integer",
+  .miRole = "string", .miRow = "string", .miScale = "string", .miBeta = "number", .miGram = "string",
+  .miHypothesisId = "string", .miReferenceModelId = "string", .miTermIds = "string",
+  .miEstimates = "string", .miCovariance = "string", .miLogLik = "number", .miReferenceLogLik = "number",
+  .miTestDf = "number"
+)
+
 .miHiddenType <- function(field) {
-  if (field == ".miCompleteDf") return("integer")
-  if (field %in% c(".miBeta", ".miLogLik", ".miReferenceLogLik", ".miTestDf")) return("number")
-  "string"
+  type <- unname(.miTableFieldTypes[field])
+  if (is.na(type)) "string" else type
+}
+
+.miDynamicFieldNames <- function(candidates, reserved) {
+  reserved <- c(reserved, ".isNewGroup", ".isNewSubGroup", ".rowLevel", ".footnotes", names(.miTableFieldTypes))
+  decoded <- jaspBase::decodeColNames(unname(candidates))
+  aliases <- which(candidates %in% reserved | decoded %in% reserved | duplicated(candidates) | duplicated(decoded))
+  if (length(aliases)) {
+    used <- unique(c(reserved, candidates[-aliases], decoded[-aliases]))
+    candidates[aliases] <- tail(make.unique(c(used, paste0("column.", aliases))), length(aliases))
+  }
+  candidates
 }
 
 # setData consumes columns. addRows accepts a data frame, a single named row,
@@ -268,6 +287,19 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
     full <- stats::model.matrix(fit)
     if (!identical(rownames(reduced), rownames(full)))
       .miDeclarationError("The comparison fits must use the same observations.")
+    response <- function(x) as.numeric(stats::model.response(stats::model.frame(x)))
+    if (!identical(response(referenceFit), response(fit)))
+      .miDeclarationError("The comparison fits must use the same response values.")
+    # lm() represents omitted weights and offsets as NULL.
+    sameValues <- function(x, y, default) {
+      if (is.null(x)) return(all(y == default))
+      if (is.null(y)) return(all(x == default))
+      identical(as.numeric(x), as.numeric(y))
+    }
+    if (!sameValues(referenceFit$weights, fit$weights, 1))
+      .miDeclarationError("The comparison fits must use the same weights.")
+    if (!sameValues(referenceFit$offset, fit$offset, 0))
+      .miDeclarationError("The comparison fits must use the same offsets.")
     index <- match(reference$terms, model$terms)
     sameColumns <- !anyNA(index) && identical(as.vector(reduced), as.vector(full[, index, drop = FALSE]))
     if (!sameColumns) {
@@ -640,18 +672,26 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
     .miDeclarationError("Variance-proportion columns require distinct coefficient IDs.")
   displayed <- Filter(function(m) !m$referenceOnly && any(m$terms != "(Intercept)"), models)
   .miCheckCoordinates(terms, displayed)
+  carry <- list(modelId = ".miModelId", dimension = fields[["id"]])
+  valueFields <- c(unname(fields[c("eigenvalue", "conditionIndex")]), names(terms))
+  decoded <- jaspBase::decodeColNames(valueFields)
+  # Allocate numerical aliases against all columns, even when this block uses only some of them.
+  aliases <- tail(make.unique(c(names(carry), decoded)), length(valueFields))
+  outputNames <- stats::setNames(ifelse(aliases == decoded, valueFields, aliases), valueFields)
   recipes <- lapply(displayed, function(m) {
     # Bind the variance proportions to the coordinates of this model only.
     coord <- match(terms, m$terms)
-    coord <- stats::setNames(coord[!is.na(coord)], names(terms)[!is.na(coord)])
-    columns <- roles[c(unname(fields[c("eigenvalue", "conditionIndex")]), names(coord))]
+    present <- names(terms)[!is.na(coord)]
+    columns <- c(unname(fields[c("eigenvalue", "conditionIndex")]), present)
+    coordinateNames <- unname(outputNames[present])
     list(id = paste0("collinearity:", m$id), rule = "combinedDesign", keys = fields[["id"]],
          where = list(field = ".miModelId", value = m$id),
          expectedKeys = lapply(seq_along(m$terms), list),
-         coordinates = as.list(coord), inputs = list(scaledCrossproduct = ".miGram"),
-         carry = list(modelId = ".miModelId", dimension = fields[["id"]]), columns = as.list(columns),
+         coordinates = as.list(stats::setNames(coord[!is.na(coord)], coordinateNames)),
+         inputs = list(scaledCrossproduct = ".miGram"),
+         carry = carry, columns = as.list(stats::setNames(roles[columns], unname(outputNames[columns]))),
          display = list(labels = as.list(unname(fields[c("model", "id")])),
-                        cells = as.list(setNames(names(columns), names(columns)))))
+                        cells = as.list(outputNames[columns])))
   })
   names(displayed) <- vapply(displayed, `[[`, "", "label")
   blocks <- lapply(displayed, function(m) {

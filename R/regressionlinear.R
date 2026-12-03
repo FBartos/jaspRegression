@@ -646,27 +646,23 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   covMatTable$addColumnInfo(name = "name",  title = "",               type = "string", mi = mi("id"))
 
   if (!is.null(model)) {
-    terms <- .linregGetParameterNames(model)
-    titles <- .linregMakePrettyNames(model)
-    for (j in which(terms != "(Intercept)"))
-      covMatTable$addColumnInfo(name = titles[j], title = titles[j], type = "number",
-                                mi = mi("cov", term = decodeColNames(terms[j])))
+    columns <- .linregParameterColumns(model, c("model", "name"), includeIntercept = FALSE)
+    for (term in names(columns$fields))
+      covMatTable$addColumnInfo(name = columns$fields[[term]], title = columns$titles[[term]], type = "number",
+                                mi = mi("cov", term = decodeColNames(term)))
     .linregAddInterceptNotShownFootnote(covMatTable, model, options)
-    .linregFillCoefficientsCovarianceMatrixTable(covMatTable, model, options)
+    .linregFillCoefficientsCovarianceMatrixTable(covMatTable, model, options, columns)
   }
 
   modelContainer[["coeffCovMatrixTable"]] <- covMatTable
 }
 
-.linregFillCoefficientsCovarianceMatrixTable <- function(covMatTable, model, options) {
-  rawNames    <- setdiff(.linregGetParameterNames(model), "(Intercept)")          # names used by R
-  prettyNames <- setdiff(.linregMakePrettyNames(model),   gettext("(Intercept)")) # names shown in JASP
-
+.linregFillCoefficientsCovarianceMatrixTable <- function(covMatTable, model, options, columns) {
   indicesOfModelsWithPredictors <- .linregGetIndicesOfModelsWithPredictors(model, options)
   for (i in indicesOfModelsWithPredictors) {
     isNewGroup <- i > 1
 
-    covData <- .linregGetCovarianceMatrix(model[[i]]$fit, rawNames, prettyNames)
+    covData <- .linregGetCovarianceMatrix(model[[i]]$fit, columns)
     if (nrow(covData) > 0) {
       covData <- cbind(covData, .isNewGroup = c(isNewGroup, rep(F, nrow(covData) - 1)), model = model[[i]]$title)
       covMatTable$addRows(covData, miKey = setdiff(names(coef(model[[i]]$fit)), "(Intercept)"))
@@ -686,20 +682,25 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   collDiagTable$addColumnInfo(name = "condIndex",  title = gettext("Condition Index"), type = "number", mi = mi("conditionIndex"))
 
   if (!is.null(model)) {
-    .linregAddPredictorsAsColumns(collDiagTable, model, options[["interceptTerm"]], overtitle = gettext("Variance Proportions"), format = "number")
+    columns <- .linregParameterColumns(model, c("model", "dimension", "eigenvalue", "condIndex"),
+                                       includeIntercept = options$interceptTerm)
+    for (term in names(columns$fields))
+      collDiagTable$addColumnInfo(name = columns$fields[[term]], title = columns$titles[[term]], type = "number",
+                                  format = "number", overtitle = gettext("Variance Proportions"),
+                                  mi = mi("varianceProportion", term = decodeColNames(term)))
     .linregAddInterceptNotShownFootnote(collDiagTable, model, options)
-    .linregFillCollinearityDiagnosticsTable(collDiagTable, model, options)
+    .linregFillCollinearityDiagnosticsTable(collDiagTable, model, options, columns$fields)
   }
 
   modelContainer[["collinearityTable"]] <- collDiagTable
 }
 
-.linregFillCollinearityDiagnosticsTable <- function(collDiagTable, model, options) {
+.linregFillCollinearityDiagnosticsTable <- function(collDiagTable, model, options, fields) {
   indicesOfModelsWithPredictors <- .linregGetIndicesOfModelsWithPredictors(model, options)
   for (i in indicesOfModelsWithPredictors) {
     isNewGroup <- i > 1
 
-    collDiagData <- try(.linregGetCollinearityDiagnostics(model[[i]]$fit))
+    collDiagData <- try(.linregGetCollinearityDiagnostics(model[[i]]$fit, fields))
     if (jaspBase::isTryError(collDiagData)) {
 
       collDiagData <- data.frame(.isNewGroup = isNewGroup, model = model[[i]]$title)
@@ -1564,10 +1565,11 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   return(cors)
 }
 
-.linregGetCovarianceMatrix <- function(fit, rawNames, prettyNames) {
+.linregGetCovarianceMatrix <- function(fit, columns) {
   data <- data.frame()
 
   if (!is.null(fit)) {
+    rawNames <- names(columns$fields)
 
     namesInModel <- setdiff(names(coef(fit)), "(Intercept)")
     covmatrix <- matrix(NA_real_, length(namesInModel), length(rawNames), dimnames = list(namesInModel, rawNames))
@@ -1576,16 +1578,15 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     covmatrix[outer(match(namesInModel, rawNames), seq_along(rawNames), `>`)] <- NA
 
     if (nrow(covmatrix) > 0L) {
-      colnames(covmatrix) <- prettyNames
-      names <- prettyNames[match(namesInModel, rawNames)]
-      data <- cbind(data.frame(name = names), covmatrix)
+      colnames(covmatrix) <- unname(columns$fields)
+      data <- cbind(data.frame(name = unname(columns$titles[namesInModel])), covmatrix)
     }
   }
 
   return(data)
 }
 
-.linregGetCollinearityDiagnostics <- function(fit) {
+.linregGetCollinearityDiagnostics <- function(fit, fields) {
   # All three diagnostics use the same singular directions (Liao & Valliant, 2012).
   decomposition <- svd(.linregGetScaledPredictorMatrix(fit))
   eigenvalues <- decomposition$d^2
@@ -1593,7 +1594,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   proportions <- t(loadings * loadings)
   for (i in seq_len(ncol(proportions)))
     proportions[, i] <- proportions[, i] / sum(proportions[, i])
-  colnames(proportions) <- .linregMakePrettyNames(fit)
+  colnames(proportions) <- unname(fields[colnames(fit$x)])
   cbind(data.frame(dimension = seq_along(eigenvalues), eigenvalue = eigenvalues,
                    condIndex = sqrt(max(eigenvalues) / eigenvalues)), proportions)
 }
@@ -1954,16 +1955,16 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   return(usedParameterNames)
 }
 
-.linregAddPredictorsAsColumns <- function(jaspTable, model, includeIntercept = TRUE, type = "number", format = NULL, overtitle = NULL) {
+.linregParameterColumns <- function(model, reserved, includeIntercept) {
+  # Keep a heading for each coefficient, even when two headings have the same text.
+  titles <- do.call(c, unname(lapply(model, function(block) {
+    fit <- block$fit
+    setNames(.linregMakePrettyNames(fit), .linregGetParameterNames(fit))
+  })))
+  titles <- titles[!duplicated(names(titles))]
+  if (!includeIntercept) titles <- titles[names(titles) != "(Intercept)"]
 
-  titles <- .linregMakePrettyNames(model)
-  terms <- .linregGetParameterNames(model)
-  indices <- seq_along(titles)
-  if (!includeIntercept) indices <- indices[terms != "(Intercept)"]
-  for (i in indices)
-    jaspTable$addColumnInfo(name = titles[i], title = titles[i], type = type, format = format, overtitle = overtitle,
-                            mi = mi("varianceProportion", term = decodeColNames(terms[i])))
-
+  list(titles = titles, fields = .miDynamicFieldNames(titles, reserved))
 }
 
 .linregAddPredictorsInModelFootnote <- function(jaspTable, modelTerms, modelIndex, covariates, quadraticTerms) {

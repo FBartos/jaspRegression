@@ -142,7 +142,15 @@ validateJaspPoolingDeclarations <- function(reference) {
     stop("The reference does not cover the observed table ", setdiff(actual, ids)[1L], ".")
   if (!setequal(ids, actual))
     .jaspImputationFailure("structure", "Different annotated tables: ", paste(actual, collapse = ", "), ".")
-  for (id in ids) .checkJaspModelNames(expected$groups[[id]]$models, observed$groups[[id]]$models, id, structureOnly)
+  for (id in ids) {
+    want <- expected$groups[[id]]
+    have <- observed$groups[[id]]
+    # A declaration can fail before the producer has a registry. Its missing
+    # registry says nothing about the fits supplying the other tables.
+    if ((!is.null(want$error) && is.null(want$models)) ||
+        (!is.null(have$error) && is.null(have$models))) next
+    .checkJaspModelNames(want$models, have$models, id, structureOnly)
+  }
 }
 
 .checkJaspMatchingRun <- function(expected, observed, structureOnly = FALSE) {
@@ -262,10 +270,10 @@ validateJaspPoolingDeclarations <- function(reference) {
 
   for (i in order(tableIds, method = "radix")) {
     source <- tables[[i]]
-    markedRows <- Filter(function(row) {
+    markedRows <- which(vapply(source[["data"]], function(row) {
       marker <- row[[".miPooling"]]
       !is.null(marker) && !identical(marker, "") && !identical(marker, ".")
-    }, source[["data"]])
+    }, FALSE))
     required <- !is.null(target$groups[[tableIds[i]]])
     if (!length(markedRows) && !required) next
     if (!length(markedRows) && is.null(source$error) && identical(source$status, "complete")) next
@@ -276,19 +284,28 @@ validateJaspPoolingDeclarations <- function(reference) {
       reason <- if (is.list(source$error)) source$error$errorMessage else source$error
       .jaspImputationFailure("analysis", "The input table ", tableId, " failed to complete. ", reason)
     }
-    row <- markedRows[[1L]]
+    row <- source$data[[markedRows[1L]]]
     models <- row$.miModels
     if (!is.null(models))
-      models <- lapply(jsonlite::parse_json(models), .jaspPoolingNames, label = "model coefficient names")
+      models <- lapply(jsonlite::parse_json(.decodeJaspMetadataText(models)), .jaspPoolingNames, label = "model coefficient names")
     group <- list(models = models)
     referenceError <- target$groups[[tableId]]$error
     if (!is.null(referenceError)) {
       group$error <- referenceError
     } else {
       parsed <- tryCatch({
-        if (length(markedRows) != 1L || ".miPooling" %in% vapply(source$schema$fields, `[[`, "", "name"))
+        fields <- vapply(source$schema$fields, `[[`, "", "name")
+        if (length(markedRows) != 1L || ".miPooling" %in% fields)
           stop("Expected exactly one hidden pooling descriptor.")
-        .readJaspTableDeclarations(source, row$.miPooling, target$groups[[tableId]]$jobs)
+        source$data <- lapply(source$data, function(row) {
+          hidden <- .jaspMetadataFields(names(row), fields)
+          row[hidden] <- lapply(row[hidden], function(value) {
+            if (is.character(value)) .decodeJaspMetadataText(value) else value
+          })
+          row
+        })
+        tables[[i]] <- source
+        .readJaspTableDeclarations(source, source$data[[markedRows[1L]]]$.miPooling, target$groups[[tableId]]$jobs)
       }, error = identity)
       if (inherits(parsed, "error")) {
         group$error <- conditionMessage(parsed)
@@ -375,7 +392,7 @@ validateJaspPoolingDeclarations <- function(reference) {
   if (is.null(rows) || !is.list(rows) || !is.null(names(rows)) || anyDuplicated(fields) ||
       !all(vapply(rows, function(row) is.list(row) && !anyDuplicated(names(row)), FALSE)))
     .jaspImputationFailure("rows", "Missing or ambiguous source data in ", tableId, ".")
-  hidden <- grep("^\\.mi", unique(unlist(lapply(rows, names))), value = TRUE)
+  hidden <- .jaspMetadataFields(unique(unlist(lapply(rows, names))), fields)
   available <- c(fields, hidden)
   # Casewise diagnostics and matrix columns reuse the same selected rows and keys.
   selections <- new.env(parent = emptyenv())
@@ -419,6 +436,18 @@ validateJaspPoolingDeclarations <- function(reference) {
 .jaspPoolingNodes <- function(nodes, children) {
   nodes <- Filter(is.list, nodes)
   c(nodes, unlist(lapply(nodes, function(node) .jaspPoolingNodes(node[[children]], children)), recursive = FALSE))
+}
+
+.jaspMetadataFields <- function(fields, visible) {
+  setdiff(grep("^\\.mi", fields, value = TRUE), visible)
+}
+
+.decodeJaspMetadataText <- function(text) {
+  # Native table serialization escapes cell text but leaves schema names
+  # unchanged. Undo exactly one pass for metadata, keeping visible text intact.
+  text <- gsub("&lt;", "<", text, fixed = TRUE)
+  text <- gsub("&gt;", ">", text, fixed = TRUE)
+  gsub("&amp;", "&", text, fixed = TRUE)
 }
 
 .jaspPoolingString <- function(value, label) {

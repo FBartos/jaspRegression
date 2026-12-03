@@ -8,7 +8,7 @@ Choose a table whose rows identify the same quantities, in the same order, in ev
 
 1. At the start of each analysis evaluation, call `miCapture()` on each container that owns annotated tables and keep the returned container. For example, Linear Regression uses `modelContainer <- miCapture(modelContainer, option = "miPooling", enabled = ready && isTRUE(options$miPooling))`. This starts a fresh model registry even when the native container is reused. Child containers need their own capture context. Supplying the option name lets their tables refresh when capture is toggled.
 2. Pass that parent to the existing table constructor. Declare each role in the column’s own `addColumnInfo()`, including columns created in loops and shared helpers. Keep the ordinary titles, types, formats, overtitles, dependencies and display conditions.
-3. Declare any table-level options before filling the table from the existing analysis calculation. Use `setData()` to replace the data or `addRows()` to append. Keep the unrounded numerical values. With casewise output, emit the full ordered case roster during capture, even if the ordinary analysis offers a threshold filter.
+3. Declare any table-level options before filling the table from the existing analysis calculation. Use `setData()` to replace the data or `addRows()` to append. If the helper currently assigns columns individually, assemble those columns into a data frame and pass it to `setData()`. Keep the unrounded numerical values. With casewise output, emit the full ordered case roster during capture, even if the ordinary analysis offers a threshold filter.
 
 For example, this helper expects a data frame with columns `caseN` and `cooksDistance`. Its caller supplies the parent and the cutoff already chosen by the analysis.
 
@@ -71,7 +71,7 @@ Both `setData()` and `addRows()` support model-backed tables. The summary binds 
 | `mi("F", ref = "first")` | Compare later models with the first displayed block. The first row has no comparison. |
 | `mi("F", ref = miModel("base"))` | Compare with a named registered fit. An undisplayed baseline can be registered with `id = "base", referenceOnly = TRUE`. |
 
-When a display option hides F Change but leaves associated df or p visible, keep the F declaration and pass `visible = options$fChange` to `addColumnInfo()`. The hypothesis remains available. Model comparisons use registered fit metadata even when the Coefficients table is hidden. The adapter checks nesting for an explicit reference fit. If nested factor terms are recoded, D2 can use the full and reference log-likelihoods and parameter-count difference. The coefficient rule requires that the hypothesis can be expressed by selected full-model coefficients equal to zero.
+When a display option hides F Change but leaves associated df or p visible, keep the F declaration and pass `visible = options$fChange` to `addColumnInfo()`. The hypothesis remains available. Model comparisons use registered fit metadata even when the Coefficients table is hidden. A reference fit must use the same ordered observations, response, weights and offsets as the full fit. The adapter checks these inputs and nesting during capture. If nested factor terms are recoded, D2 can use the full and reference log-likelihoods and parameter-count difference. The coefficient rule requires that the hypothesis can be expressed by selected full-model coefficients equal to zero.
 
 ## What the runner configures
 

@@ -170,12 +170,48 @@ test_that("recoded nested models retain likelihood inputs", {
   expect_error(jaspRegression:::.miJointRow(models$full, attr(unrelated, "miModels")$other, "blockChange"), "not nested")
 })
 
+test_that("external comparison models use the same response, weights and offsets", {
+  dat <- transform(mtcars, w = rep(c(1, 2), 16), off = wt / 10)
+  run <- function(full, base) {
+    cpp <- jaspBase:::create_cpp_jaspResults("Comparison checks", NULL)
+    parent <- jaspRegression:::miCapture(jaspBase:::jaspResultsR$new(cpp), enabled = TRUE)
+    parent <- jaspRegression:::registerMiModel(parent, "base", base, referenceOnly = TRUE)
+    parent <- jaspRegression:::registerMiModel(parent, "full", full)
+    tab <- jaspRegression:::createJaspTable("Comparison", parent = parent)
+    tab$addColumnInfo("model", type = "string", mi = mi("model"))
+    tab$addColumnInfo("F", type = "number", mi = mi("F", ref = jaspRegression:::miModel("base")))
+    tab$addRows(list(model = "full", F = 1))
+    parent[["comparison"]] <- tab
+    cpp$complete()
+    jsonlite::parse_json(cpp$getResults())
+  }
+  full <- lm(mpg ~ wt + hp, dat)
+  zero <- rep(0, nrow(dat))
+  equivalent <- lm(mpg ~ wt, dat, weights = 1 + zero, offset = zero)
+  weighted <- lm(mpg ~ wt + hp, dat, weights = w, offset = off)
+  reduced <- lm(mpg ~ wt, dat, weights = w, offset = off)
+  for (pair in list(list(full, equivalent), list(weighted, reduced))) {
+    native <- run(pair[[1L]], pair[[2L]])
+    expect_true(validateJaspPoolingDeclarations(native))
+    values <- poolJaspResults(list(native, native), native, rules = list(model_comparison = "likelihood"))
+    expect_equal(values$comparison$blockChange$F,
+                 2 * as.numeric(logLik(pair[[1L]]) - logLik(pair[[2L]])))
+  }
+  invalid <- list(response = lm(disp ~ wt, dat), weights = lm(mpg ~ wt, dat, weights = w),
+                  offsets = lm(mpg ~ wt, dat, offset = off))
+  for (reason in names(invalid)) {
+    native <- run(full, invalid[[reason]])
+    expect_identical(native$status, "complete")
+    expect_error(validateJaspPoolingDeclarations(native), paste0("comparison: .*", reason))
+  }
+})
+
 test_that("covariance, design and case diagnostics preserve escaped predictor names", {
-  field <- 'my "\u010d"\\\\weight'
+  fields <- c('my "\u010d"\\\\weight', "distance & weight", "literal &amp; < x > &lt;", ".mileage")
   dat <- mtcars
-  names(dat)[names(dat) == "wt"] <- field
-  predictors <- as.formula(call("~", as.name(field)))
-  model <- list(list(name = "model0", title = "A", components = list(field)))
+  names(dat)[match(c("wt", "disp", "hp", "drat"), names(dat))] <- fields
+  predictors <- as.formula(call("~", Reduce(function(a, b) call("+", a, b), lapply(fields, as.name))))
+  model <- list(list(name = "model0", title = "A", components = as.list(fields)))
   result <- jaspTools::runAnalysisSyntax(jaspRegression::RegressionLinear(data = dat, dependent = ~ mpg,
     covariates = predictors, modelTerms = model, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE,
     residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticType = "allCases", dfbetas = TRUE,
@@ -185,9 +221,28 @@ test_that("covariance, design and case diagnostics preserve escaped predictor na
   expect_true(validateJaspPoolingDeclarations(reference))
   out <- poolJaspResults(list(result, result), reference)
   expect_null(attr(out, "tableErrors"))
-  expect_true(paste0("covariance:", field) %in% names(out$modelContainer_coeffCovMatrixTable))
-  expect_true(field %in% names(out$modelContainer_collinearityTable[[1L]]))
-  expect_true(paste0("DFBETAS_", field) %in% names(out$modelContainer_influenceTable))
+  covariance <- out$modelContainer_coeffCovMatrixTable
+  expect_identical(names(covariance), paste0("covariance:", fields))
+  expect_identical(covariance[[1L]]$termId, fields)
+  expect_true(all(fields %in% names(out$modelContainer_collinearityTable[[1L]])))
+  dfbetas <- paste0("DFBETAS_", fields)
+  expect_true(all(dfbetas %in% names(out$modelContainer_influenceTable)))
+
+  native <- result$results$modelContainer$collection
+  report <- poolJaspAnalysis(list(result, result), reference)$results$modelContainer$collection
+  columns <- list(modelContainer_coeffCovMatrixTable = fields,
+                  modelContainer_collinearityTable = fields,
+                  modelContainer_influenceTable = dfbetas)
+  for (id in names(columns)) {
+    schema <- vapply(report[[id]]$schema$fields, function(field) field$name, "")
+    row <- report[[id]]$data[[1L]]
+    expect_true(all(columns[[id]] %in% schema))
+    expect_equal(row[columns[[id]]], native[[id]]$data[[1L]][columns[[id]]], tolerance = 1e-10)
+    expect_false(any(startsWith(setdiff(names(row), schema), ".mi")))
+  }
+  labels <- function(table) lapply(table$data, function(row) row$name)
+  expect_identical(labels(report$modelContainer_coeffCovMatrixTable),
+                   labels(native$modelContainer_coeffCovMatrixTable))
 })
 
 test_that("nonestimable fits return a JASP validation reason", {

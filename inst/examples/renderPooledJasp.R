@@ -89,7 +89,7 @@
   result[["results"]][[introId]] <- intro
   introMeta <- list(name = introId, title = intro$title, info = "", type = "htmlNode")
   result[["results"]][[".meta"]] <- c(list(introMeta), as.list(retained$meta))
-  .stripJaspPoolingFields(result)
+  result
 }
 
 .jaspDisplayBindings <- function(table, jobs) {
@@ -513,11 +513,4 @@
   vapply(rows, function(row) {
     .jaspPoolingKey(lapply(fields, function(field) .jaspPoolingValue(row[[field]], field)))
   }, "", USE.NAMES = FALSE)
-}
-
-.stripJaspPoolingFields <- function(value) {
-  if (!is.list(value)) return(value)
-  if (!is.null(names(value)))
-    value <- value[!grepl("^\\.mi", names(value))]
-  lapply(value, .stripJaspPoolingFields)
 }

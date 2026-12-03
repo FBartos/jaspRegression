@@ -46,6 +46,23 @@ test_that("the stored analysis identity and the value of numeric keys survive JS
   expect_error(miReader$poolJaspResults(list(ref, other), ref), "different analyses")
 })
 
+test_that("a table with a declaration error and no registry cannot exclude healthy results", {
+  ref <- miReaderRun(3)
+  ref$results$first$data[[1L]]$.miModels <- '{"model1":["(Intercept)","x"]}'
+  bad <- miReaderRun(9)
+  bad$results$first$data[[1L]]$.miPooling <- '{"version":3,"error":"Register the model before creating its table."}'
+  for (reference in list(ref, bad)) {
+    for (policy in c("error", "drop")) {
+      out <- miReader$poolJaspResults(list(ref, bad, ref), reference, on_failure = policy)
+      expect_named(attr(out, "tableErrors"), "first")
+      expect_equal(out$second$score$score, 5)
+      if (policy == "drop") expect_true(all(attr(out, "imputations")$retained))
+    }
+  }
+  bad$results$first$data[[1L]]$.miModels <- '{"model1":["(Intercept)"]}'
+  expect_error(miReader$poolJaspResults(list(ref, bad), ref), "ordered coefficient names")
+})
+
 test_that("excluding a failed run restores tables with healthy retained declarations", {
   ref <- miReaderRun()
   broken <- miReaderRun(9)

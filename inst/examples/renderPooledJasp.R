@@ -94,6 +94,8 @@
   }), columns[!columns %in% labels])
   rows <- lapply(source, function(row) c(row[names(row) %in% c(labels, rowFormat)], blank))
   written <- matrix(FALSE, length(rows), length(columns), dimnames = list(NULL, columns))
+  failed <- written
+  failures <- character()
   cellMethods <- matrix("", length(rows), length(columns), dimnames = list(NULL, columns))
   available <- Reduce(`|`, lapply(sources, function(run)
     .jaspNumericCellPresence(run$data, fields, columns)))
@@ -119,6 +121,7 @@
       stop("Could not uniquely bind pooled cells for ", id, ".", call. = FALSE)
 
     wrote <- FALSE
+    reason <- attr(values, "poolingFailure", exact = TRUE)
     for (column in names(mapping)) {
       valuesToWrite <- values[[mapping[[column]]]]
       field <- fields[[match(column, columns)]]
@@ -126,6 +129,17 @@
         (is.numeric(valuesToWrite) && any(valuesToWrite != trunc(valuesToWrite), na.rm = TRUE))
       for (i in seq_along(target)) {
         value <- valuesToWrite[[i]]
+        if (!is.null(reason) && !is.na(reason[i])) {
+          row <- target[i]
+          failures <<- union(failures, reason[i])
+          # Native cell footnote references are zero-based indices.
+          index <- length(table$footnotes) + match(reason[i], failures) - 1L
+          notes <- rows[[row]][[".footnotes"]][[column]]
+          rows[[row]][[".footnotes"]][[column]] <<- c(as.list(notes), list(index))
+          rows[[row]][[column]] <<- if (identical(field$type, "mixed")) list(type = "string", value = "NA") else "NA"
+          failed[row, column] <<- TRUE
+          next
+        }
         if (is.na(value)) next
         cellMethods[target[i], column] <<- .jaspPoolingMethod(jobs[[id]], values, i)
         if (identical(field$type, "mixed")) {
@@ -183,7 +197,7 @@
     }
   }
 
-  missing <- available & !nzchar(cellMethods)
+  missing <- available & !nzchar(cellMethods) & !failed
   missing[, columns %in% labels] <- FALSE
   dashCells <- which(missing, arr.ind = TRUE)
   for (i in seq_len(nrow(dashCells))) {
@@ -197,6 +211,8 @@
   # Attach the method markers and table-specific notes.
   methods <- intersect(names(.jaspPoolingLegend), as.vector(cellMethods))
   footnotes <- as.list(table[["footnotes"]])
+  for (reason in failures)
+    footnotes[[length(footnotes) + 1L]] <- list(symbol = length(footnotes), text = .escapeJaspPoolingText(reason))
   for (method in methods) {
     # JASP accepts a literal cell marker alongside indices into the table's own notes.
     symbol <- .jaspPoolingLegend[[method]]$symbol

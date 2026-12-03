@@ -48,24 +48,36 @@ poolJaspResults <- function(results, conf.level = 0.95, on_failure = c("error", 
     rule <- .jaspPoolingRules[[job$rule]]
     rows <- lapply(seq_along(job$rows), function(i) {
       inputs <- lapply(imputations, function(imputation) imputation$rows[[i]])
-      rule$pool(inputs, inputs[[1L]]$completeDf, conf.level, paste(id, job$keys[i]))
+      tryCatch({
+        result <- rule$pool(inputs, inputs[[1L]]$completeDf, conf.level, paste(id, job$keys[i]))
+        for (statistic in job$columns) {
+          value <- result[[statistic]]
+          if (is.numeric(value) && !is.finite(value) &&
+              !(isTRUE(rule$allowMissing) && is.na(value) && !is.nan(value)))
+            .jaspUndefined("The pooled ", statistic, " is outside the numerical range.")
+        }
+        result
+      }, jaspPoolingUndefined = identity)
     })
-    pooled[[id]] <- .jaspOutputDataFrame(rows, job, rule, id)
+    pooled[[id]] <- .jaspOutputDataFrame(rows, job, rule)
   }
   pooled
 }
 
-.jaspOutputDataFrame <- function(rows, job, rule, id) {
+.jaspOutputDataFrame <- function(rows, job, rule) {
+  failed <- vapply(rows, inherits, FALSE, "jaspPoolingUndefined")
+  reasons <- rep(NA_character_, length(rows))
+  if (any(failed)) {
+    reasons[failed] <- vapply(rows[failed], conditionMessage, "")
+    missing <- lapply(rule$statistics, function(prototype) prototype[NA_integer_])
+    rows[failed] <- rep(list(missing), sum(failed))
+  }
   computed <- lapply(job$columns, function(statistic) {
-    values <- vapply(rows, `[[`, rule$statistics[[statistic]], statistic)
-    if (is.numeric(values)) {
-      unavailable <- isTRUE(rule$allowMissing) & is.na(values) & !is.nan(values)
-      if (any(!is.finite(values) & !unavailable))
-        stop("The requested statistic ", statistic, " is outside the numerical range for ", id, ".", call. = FALSE)
-    }
-    values
+    vapply(rows, `[[`, rule$statistics[[statistic]], statistic)
   })
-  as.data.frame(c(job$carry, computed), optional = TRUE)
+  output <- as.data.frame(c(job$carry, computed), optional = TRUE)
+  if (any(failed)) attr(output, "poolingFailure") <- reasons
+  output
 }
 
 .checkJaspConfidenceLevel <- function(conf.level) {

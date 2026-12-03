@@ -146,8 +146,8 @@ perfect <- lapply(ozone$jaspResults, changeR2, value = 1)
 expect_equal(ozone$poolJaspResults(perfect)$modelFit$R2[2], 1)
 perfect[[1]] <- ozone$jaspResults[[1]]
 mixed <- ozone$poolJaspAnalysis(perfect)$results$modelContainer$collection
-expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R2, "\u2014")
-expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R, "\u2014")
+expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R2, "NA")
+expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R, "NA")
 near <- lapply(ozone$jaspResults, changeR2, value = 1 - .Machine$double.eps)
 nearR2 <- ozone$poolJaspResults(near)$modelFit$R2[2]
 expect_lt(nearR2, 1)
@@ -159,8 +159,8 @@ adjusted <- function(x) {
   rule <- ozone$.jaspPoolingRules$adjustedFisherR2
   rule$pool(lapply(x, function(a) list(estimate = a)), NULL, NULL, "")$estimate
 }
-expect_true(is.na(adjusted(c(-0.2, -0.1))))
-expect_true(is.na(adjusted(c(-1.1, 0.2))))
+expect_error(adjusted(c(-0.2, -0.1)), "negative pooled root")
+expect_error(adjusted(c(-1.1, 0.2)), "undefined Fisher transform")
 expect_equal(adjusted(c(-0.04, 0.25)), tanh(mean(atanh(c(-0.2, 0.5))))^2)
 
 # The model-fit recipe is for ordinary regression with an intercept. Standardized
@@ -289,9 +289,54 @@ expect_error(poolTables(rep(list(reduced), 2), on_failure = "drop", reference = 
 expect_error(poolTables(good, on_failure = "drop", reference = list(status = "error")),
              "Invalid pooling reference")
 
-# Dropping an imputation never repairs a pooled numerical failure.
-expect_error(poolTables(rep(good[1], 2), on_failure = "drop", reference = good[[1]]),
-             "Finite-df D1 is undefined")
+# A two-coefficient D1 test is undefined, but the one-coefficient block change,
+# three-coefficient omnibus test and the complete Coefficients table still work.
+pair <- rep(good[1], 2)
+strict <- poolTables(pair)
+dropped <- poolTables(pair, on_failure = "drop", reference = good[[1]])
+expect_true(all(attr(dropped, "imputations")$retained))
+attr(dropped, "imputations") <- NULL
+expect_identical(strict, dropped)
+expect_true(all(is.na(strict$blockChange[2, c("F", "p", "df2")])))
+reason <- attr(strict$blockChange, "poolingFailure")
+expect_true(is.na(reason[1]))
+expect_match(reason[2], "Finite-df D1 is undefined")
+expect_true(is.finite(strict$blockChange$F[1]))
+expect_true(all(is.finite(strict$overall$F)))
+expect_true(all(is.finite(strict$coefficients$SE)))
+report <- cholesterol$poolJaspAnalysis(pair, on_failure = "drop")
+expect_true(all(attr(report, "imputations")$retained))
+summaryTable <- report$results$modelContainer$collection$modelContainer_summaryTable
+for (field in c("Fc", "p", "df1", "df2")) {
+  expect_identical(summaryTable$data[[2]][[field]], "NA")
+  note <- tail(summaryTable$data[[2]]$.footnotes[[field]], 1L)[[1L]]
+  expect_identical(summaryTable$footnotes[[note + 1L]]$text, reason[2])
+}
+expect_true(is.finite(summaryTable$data[[2]]$RMSE))
+
+# An unusable covariance for an omnibus test also marks its related residual df.
+singular <- good
+tab <- singular[[1]]$results$modelContainer$collection$modelContainer_anovaTable
+tab$data[[4]]$.miCovariance <- as.character(jsonlite::toJSON(matrix(1, 3, 3)))
+singular[[1]]$results$modelContainer$collection$modelContainer_anovaTable <- tab
+report <- cholesterol$poolJaspAnalysis(singular, on_failure = "drop")
+expect_true(all(attr(report, "imputations")$retained))
+tab <- report$results$modelContainer$collection$modelContainer_anovaTable
+expect_identical(tab$data[[4]]$F, "NA")
+expect_identical(tab$data[[5]]$df, "NA")
+note <- tail(tab$data[[5]]$.footnotes$df, 1L)[[1L]]
+expect_match(tab$footnotes[[note + 1L]]$text, "singular")
+expect_true(is.finite(tab$data[[4]]$MS))
+expect_true(is.finite(tab$data[[1]]$F))
+tab <- singular[[1]]$results$modelContainer$collection$modelContainer_anovaTable
+covariance <- diag(3)
+covariance[1, 2] <- covariance[2, 1] <- NA_real_
+tab$data[[4]]$.miCovariance <- as.character(jsonlite::toJSON(covariance))
+singular[[1]]$results$modelContainer$collection$modelContainer_anovaTable <- tab
+values <- poolTables(singular)
+expect_true(is.na(values$overall$F[2]))
+expect_match(attr(values$overall, "poolingFailure")[2], "finite covariances")
+expect_true(all(is.finite(values$blockChange$F)))
 
 # Losing the last model's ANOVA test in every imputation must also be detected.
 lostTests <- lapply(cholesterol$jaspResults, function(run) {
@@ -302,8 +347,6 @@ lostTests <- lapply(cholesterol$jaspResults, function(run) {
 })
 expect_error(poolTables(lostTests), "key|hypothes")
 
-# With two identical imputations the finite-df age-block D1 reference is undefined.
-expect_error(poolTables(rep(cholesterol$jaspResults[1], 2)), "Finite-df D1 is undefined")
 identicalRuns <- poolTables(rep(cholesterol$jaspResults[1], 6))
 expect_true(all(is.finite(identicalRuns$overall$F)))
 

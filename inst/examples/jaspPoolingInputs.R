@@ -288,7 +288,7 @@
   if (is.null(value) || (length(value) == 1L &&
       ((is.atomic(value) && is.na(value)) ||
        (is.numeric(value) && !is.finite(value)) ||
-       (is.character(value) && value %in% c("", ".", "NaN", "null", "Inf", "-Inf", "\u221e", "-\u221e")))))
+       (is.character(value) && value %in% c("", ".", "NA", "NaN", "null", "Inf", "-Inf", "\u221e", "-\u221e")))))
     return(NA_real_)
   value <- .jaspPoolingValue(value, label)
   if (!is.numeric(value))

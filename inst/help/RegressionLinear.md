@@ -43,7 +43,7 @@ Linear regression allows the user to model a linear relationship between one or 
 For example, if the two-sided *p*-value equals .05, the Vovk-Sellke MPR equals 2.46, indicating that this *p*-value is at most 2.46 times more likely to occur under H<sub>1</sub> than under H<sub>0</sub>.
 
 - Model Summary: 
-  - R squared change: Change in R squared between the different steps in Backward, Forward, and Stepwise regression,  with corresponding significance test (i.e., df1, df2, p-value).
+  - R squared change: Change in R squared between successive model blocks. In the multiple-imputation report, subtract the preceding block’s unrounded pooled R squared from the current block’s, using zero as the first baseline. The associated F test uses the selected model-comparison rule.
   - F change: Change in F between the different steps in Backward, Forward, and Stepwise regression,  with corresponding significance test (i.e., df1, df2, p-value).
   - AIC and BIC: Display Akaike Information Criterion and Bayesian Information Criterion. 
   - Durbin-Watson: Durbin-Watson statistic to test the autocorrelation of the residuals.
@@ -51,12 +51,12 @@ For example, if the two-sided *p*-value equals .05, the Vovk-Sellke MPR equals 2
 - Display:
   - Model fit: Separate ANOVA table for each model (i.e., each step in Backward, Forward, and Stepwise regression).
   - Descriptives: Samples size, sample mean, sample standard deviation, and standard error of the mean.
-  - Part and partial correlations: Semipartial and partial correlations.
+  - Part and partial correlations: Semipartial and partial correlations. In an unweighted intercept model, the pooled table averages signed one-coefficient effects on the Fisher z scale. For an unsigned whole term it reports the square root of its mean squared effect. These are point estimates.
   - Coefficient covariance matrix: Display the covariance matrix of the predictor variables, per model.
   - Collinearity diagnostics: Collinearity statistics, eigenvalues, condition indices, and variance proportions.
 
 - Residuals:
-  - Statistics: Display descriptive statistics of the residuals and predicted values.
+  - Statistics: Display descriptive statistics of the residuals and predicted values. Across imputations, minimum, maximum and mean are averages of the corresponding fit summaries. SD is the square root of the average within-fit sample variance. N is the common case count.
   - Casewise diagnostic: Casewise and summarized diagnostics for the residuals.
     - Standard residual > 3: Outliers outside x standard deviations: Display diagnostics for cases where the absolute value of the standardized residual is larger than x; default is x=3.
     - Cook's distance > 1 : Display diagnostics for cases where the value of Cook’s distance is larger than x; default is x = 1. 

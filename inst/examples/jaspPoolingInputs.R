@@ -293,7 +293,9 @@ validateJaspPoolingDeclarations <- function(reference) {
         !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
                                   if (identical(recipe$rule, "coefficientCovariance")) "columnTerm",
                                   if (identical(recipe$rule, "combinedDesign")) "coordinates",
-                                  if (identical(recipe$rule, "meanPoint")) c("missing", "threshold"),
+                                  if (identical(recipe$rule, "previousDifference")) "source",
+                                  if (recipe$rule %in% c("meanPoint", "correlationPoint")) "missing",
+                                  if (identical(recipe$rule, "meanPoint")) "threshold",
                                   if (identical(recipe$rule, "rubinScalar")) "contrast",
                                   "display")))
       stop("Invalid pooling output recipe on table ", tableId, ".")
@@ -301,6 +303,15 @@ validateJaspPoolingDeclarations <- function(reference) {
     if (id %in% names(jobs))
       stop("Duplicate pooling output ID ", id, ".")
     jobs[[id]] <- .readJaspPoolingRecipe(source, recipe, id, structureOnly, referenceJobs[[id]])
+  }
+  for (job in jobs) {
+    dependency <- job$declaration$source
+    if (is.null(dependency)) next
+    input <- jobs[[dependency$output]]
+    if (is.null(input) || !identical(input$rule, "fisherR2") ||
+        !identical(unname(input$columns[dependency$column]), "R2") ||
+        !identical(input$keys, job$keys) || !identical(input$declaration$keys, job$declaration$keys))
+      stop("A derived difference needs aligned model rows and a pooled raw R2 column in the same table.")
   }
   if (structureOnly) .validateJaspDisplay(source, jobs)
   list(jobs = jobs, layout = layout)
@@ -385,6 +396,14 @@ validateJaspPoolingDeclarations <- function(reference) {
   declaration <- list(table = table$name, rule = rule, keys = keys, display = recipe[["display"]],
                       identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
                       columns = bindingOrder(columns), where = where)
+  if (rule == "previousDifference") {
+    dep <- recipe$source
+    if (!is.list(dep) || !setequal(names(dep), c("output", "column", "first")) || anyDuplicated(names(dep)) ||
+        !is.numeric(dep$first) || length(dep$first) != 1L || !is.finite(dep$first))
+      stop("Invalid source or first baseline for ", id, ".")
+    declaration$source <- list(output = .jaspPoolingString(dep$output, "source output"),
+                               column = .jaspPoolingString(dep$column, "source column"), first = dep$first)
+  }
   threshold <- NULL
   if (!is.null(recipe$threshold)) {
     bounds <- recipe$threshold

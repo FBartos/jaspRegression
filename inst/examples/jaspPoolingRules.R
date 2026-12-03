@@ -2,6 +2,22 @@
 # the statistics it returns, and how to combine matched rows.
 .jaspPoolingRules <- list()
 
+# Evaluated on pooled model rows in a second pass. No per-imputation operand.
+.jaspPoolingRules$previousDifference <- list(
+  requiredInputs = character(), statistics = list(difference = 0),
+  readInputs = function(values, id) values,
+  derive = function(job, pooled) {
+    source <- job$declaration$source
+    x <- pooled[[source$output]][[source$column]]
+    difference <- diff(c(source$first, x))
+    columns <- lapply(job$columns, function(stat) difference)
+    value <- as.data.frame(c(job$carry, columns), optional = TRUE)
+    if (anyNA(difference))
+      attr(value, "poolingFailure") <- ifelse(is.na(difference), "A pooled R-squared needed for this change is unavailable.", NA_character_)
+    value
+  }
+)
+
 # A numerical failure after preflight affects only this rule on this row.
 .jaspUndefined <- function(...) {
   stop(errorCondition(paste0(...), class = "jaspPoolingUndefined", call = NULL))
@@ -311,6 +327,34 @@
 .jaspPoolingRules$meanPoint <- .jaspPointRule("mean")
 .jaspPoolingRules$rmsPoint <- .jaspPointRule("rms")
 .jaspPoolingRules$commonValue <- .jaspPointRule("common")
+
+# The analysis supplies the native interpretation once per term. A positive
+# cell alone cannot distinguish a signed contrast from an unsigned magnitude.
+.jaspPoolingRules$correlationPoint <- list(
+  requiredInputs = c("estimate", "scale"), nullableInputs = "estimate", statistics = list(estimate = 0, method = ""),
+  readInputs = function(values, id) {
+    .jaspPoolingString(values$scale, "correlation row scale")
+    values
+  },
+  pool = function(rows, df, level, label) {
+    scales <- unique(vapply(rows, `[[`, "", "scale"))
+    if ("unsupportedFit" %in% scales)
+      .jaspUndefined("Part and partial correlation pooling requires an unweighted model with an intercept.")
+    if ("redundant" %in% scales)
+      .jaspUndefined("Dropping this term leaves the model rank unchanged in a retained imputation.")
+    if (length(scales) != 1L || !scales %in% c("signed", "magnitude"))
+      .jaspUndefined("The term has no common signed contrast or whole-term magnitude across the retained fits.")
+    x <- vapply(rows, `[[`, 0, "estimate")
+    if (any(abs(x) > 1) || (scales == "magnitude" && any(x < 0)))
+      .jaspUndefined("A correlation lies outside the domain of its declared scale.")
+    if (scales == "magnitude")
+      return(c(.jaspPoolingRules$rmsPoint$pool(rows, df, level, label), list(method = "rmsPoint")))
+    if (any(abs(x) == 1) && !all(x == x[1L]))
+      .jaspUndefined("A perfect signed correlation differs from another retained estimate; its Fisher transform is infinite.")
+    estimate <- if (abs(x[1L]) == 1) x[1L] else tanh(mean(atanh(x)))
+    list(estimate = estimate, method = "fisherZ")
+  }
+)
 
 # Model R and R-squared on the Fisher scale ----
 # Fisher z of the signed square root, without subtracting a rounded root from 1.

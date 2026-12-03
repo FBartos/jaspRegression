@@ -63,10 +63,15 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
 # Apply the declared rule to each matched row ----
 .poolJaspTable <- function(outputs, conf.level, keepDiagnostics = FALSE) {
   pooled <- list()
+  derived <- list()
   for (id in names(outputs)) {
     imputations <- outputs[[id]]
     job <- imputations[[1L]]
     rule <- .jaspPoolingRules[[job$rule]]
+    if (!is.null(rule$derive)) {
+      derived[[id]] <- job
+      next
+    }
     if (!is.null(rule$poolBlock)) {
       pooled[[id]] <- rule$poolBlock(imputations)
       next
@@ -75,7 +80,7 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
       inputs <- lapply(imputations, function(imputation) imputation$rows[[i]])
       tryCatch({
         if (identical(job$declaration$missing, "cell") && anyNA(vapply(inputs, `[[`, 0, "estimate")))
-          .jaspUndefined("The mean is unavailable because this value is undefined in at least one retained imputation.")
+          .jaspUndefined("This value is undefined in at least one retained imputation.")
         result <- rule$pool(inputs, inputs[[1L]]$completeDf, conf.level, paste(id, job$keys[i]))
         for (statistic in job$columns) {
           value <- result[[statistic]]
@@ -98,6 +103,10 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
     }
     if (keepDiagnostics)
       attr(pooled[[id]], "diagnostics") <- lapply(rows, `[[`, "diagnostics")
+  }
+  for (id in names(derived)) {
+    job <- derived[[id]]
+    pooled[[id]] <- .jaspPoolingRules[[job$rule]]$derive(job, pooled)
   }
   pooled
 }

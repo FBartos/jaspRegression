@@ -263,7 +263,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   }
 
   if (options$rSquaredChange)
-    summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3")
+    summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3",
+                               mi = mi("derived", from = "R2", operation = "difference", ref = "previous", first = 0))
   summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
                              mi = mi("F", ref = "previous"), visible = options$fChange)
   if (options$rSquaredChange || options$fChange) {
@@ -604,14 +605,14 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreatePartialCorrelationsTable <- function(modelContainer, model, dataset, options, position) {
-  partPartialTable <- createJaspTable(gettext("Part And Partial Correlations"))
+  partPartialTable <- createJaspTable(gettext("Part And Partial Correlations"), parent = modelContainer)
   partPartialTable$dependOn("partAndPartialCorrelation")
   partPartialTable$position <- position
 
-  partPartialTable$addColumnInfo(name = "model",   title = gettext("Model"),   type = "string", combine = TRUE)
-  partPartialTable$addColumnInfo(name = "name",    title = "",                 type = "string")
-  partPartialTable$addColumnInfo(name = "partial", title = gettext("Partial"), type = "number", format = "dp:3")
-  partPartialTable$addColumnInfo(name = "part",    title = gettext("Part"),    type = "number", format = "dp:3")
+  partPartialTable$addColumnInfo(name = "model",   title = gettext("Model"),   type = "string", combine = TRUE, mi = mi("model"))
+  partPartialTable$addColumnInfo(name = "name",    title = "",                 type = "string", mi = mi("id"))
+  partPartialTable$addColumnInfo(name = "partial", title = gettext("Partial"), type = "number", format = "dp:3", mi = mi("correlation"))
+  partPartialTable$addColumnInfo(name = "part",    title = gettext("Part"),    type = "number", format = "dp:3", mi = mi("correlation"))
 
   if (!is.null(model)) {
     .linregAddInterceptNotShownFootnote(partPartialTable, model, options)
@@ -629,7 +630,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     cors <- .linregGetPartAndPartialCorrelation(model[[i]]$fit, model[[i]]$predictors, dataset, options)
 
     for (j in seq_along(cors)) {
-      partPartialTable$addRows(c(cors[[j]], list(.isNewGroup = isNewGroup, model = model[[i]]$title)))
+      partPartialTable$addRows(c(cors[[j]], list(.isNewGroup = isNewGroup, model = model[[i]]$title)),
+                               miKey = names(cors)[j], miScale = attr(cors[[j]], "miScale"))
       isNewGroup <- FALSE
     }
   }
@@ -711,16 +713,16 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateResidualsTable <- function(modelContainer, finalModel, options, position) {
-  residualsTable <- createJaspTable(gettext("Residuals Statistics"))
+  residualsTable <- createJaspTable(gettext("Residuals Statistics"), parent = modelContainer)
   residualsTable$dependOn("residualStatistic")
   residualsTable$position <- position
 
-  residualsTable$addColumnInfo(name = "type", title = "",                 type = "string")
-  residualsTable$addColumnInfo(name = "min",  title = gettext("Minimum"), type = "number")
-  residualsTable$addColumnInfo(name = "max",  title = gettext("Maximum"), type = "number")
-  residualsTable$addColumnInfo(name = "mean", title = gettext("Mean"),    type = "number")
-  residualsTable$addColumnInfo(name = "SD",   title = gettext("SD"),      type = "number")
-  residualsTable$addColumnInfo(name = "N",    title = gettext("N"),       type = "integer")
+  residualsTable$addColumnInfo(name = "type", title = "",                 type = "string", mi = mi("id"))
+  residualsTable$addColumnInfo(name = "min",  title = gettext("Minimum"), type = "number", mi = mi("gen"))
+  residualsTable$addColumnInfo(name = "max",  title = gettext("Maximum"), type = "number", mi = mi("gen"))
+  residualsTable$addColumnInfo(name = "mean", title = gettext("Mean"),    type = "number", mi = mi("gen"))
+  residualsTable$addColumnInfo(name = "SD",   title = gettext("SD"),      type = "number", mi = mi("gen", pool = "rms"))
+  residualsTable$addColumnInfo(name = "N",    title = gettext("N"),       type = "integer", mi = mi("gen", pool = "common"))
 
   if (!is.null(finalModel))
     residualsTable$addRows(.linregGetResidualsStatistics(finalModel$fit, finalModel$predictors))
@@ -1542,14 +1544,21 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     pr2 <- sr2 / (1-newR2) # squared partial correlation
 
     # determine the sign of the coefficient
-    sign <- sign(coefficients(fit)[predictor])
-    if(is.na(sign)) sign <- 1 # for categorical predictors
+    coefficient <- coefficients(fit)[predictor]
+    direction <- if (is.na(coefficient)) 1 else sign(coefficient)
 
     cors[[predictor]] <- list(
       name    = jaspBase::gsubInteractionSymbol(predictor),
-      part    = sign * sqrt(sr2),
-      partial = sign * sqrt(pr2)
+      part    = direction * sqrt(sr2),
+      partial = direction * sqrt(pr2)
     )
+    if (isTRUE(options$miPooling)) {
+      droppedDf <- fit$rank - newFit$rank
+      scale <- if (is.na(coefficient)) "magnitude" else "signed"
+      if (droppedDf == 0L) scale <- "redundant"
+      else if (droppedDf < 0L || (scale == "signed" && droppedDf != 1L)) scale <- "ambiguous"
+      attr(cors[[predictor]], "miScale") <- scale
+    }
   }
 
   return(cors)

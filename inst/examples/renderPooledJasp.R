@@ -382,6 +382,7 @@
 }
 
 .jaspPoolingLegend <- list(
+  previousDifference = list(symbol = "&thinsp;<sup>Δ</sup>", label = "Difference between pooled model values"),
   combinedDesign = list(symbol = "&thinsp;<sup>G</sup>", label = "Decomposition of the average normalized design cross-product"),
   D1 = list(symbol = "\u2020", label = "D1 pooled Wald test"),
   D2 = list(symbol = "\u2021", label = "D2 pooled likelihood-ratio statistics"),

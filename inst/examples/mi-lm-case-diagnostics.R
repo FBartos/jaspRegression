@@ -13,7 +13,10 @@ n <- length(ids)
 res <- vapply(fits, residuals, numeric(n))
 cook <- vapply(fits, cooks.distance, numeric(n))
 summaryRow <- function(x) c(min = min(x), max = max(x), mean = mean(x), SD = sd(x))
-print(rbind(mean_of_fit_summaries = rowMeans(apply(res, 2L, summaryRow)),
+fitSummaries <- apply(res, 2L, summaryRow)
+pooledSummary <- rowMeans(fitSummaries)
+pooledSummary["SD"] <- sqrt(mean(fitSummaries["SD", ]^2))
+print(rbind(pooled_fit_summaries = pooledSummary,
             summary_of_case_means = summaryRow(rowMeans(res))), digits = 4)
 
 # Report magnitude and frequency separately. The cutoff is illustrative.

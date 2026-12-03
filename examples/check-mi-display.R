@@ -16,7 +16,7 @@ scenarios <- list(
   blocks = list(modelTerms = list(
     list(name = "model0", title = "Weight", components = list("wt")),
     list(name = "model1", title = "Weight and cylinders", components = list("wt", "cyl"))
-  ), factors = ~ cyl, fChange = TRUE, coefficientCi = TRUE, covarianceMatrix = TRUE,
+  ), factors = ~ cyl, fChange = TRUE, rSquaredChange = TRUE, residualStatistic = TRUE, partAndPartialCorrelation = TRUE, coefficientCi = TRUE, covarianceMatrix = TRUE,
      descriptives = TRUE, collinearityDiagnostic = TRUE, residualCasewiseDiagnostic = TRUE,
      residualCasewiseDiagnosticType = "allCases", dfbetas = TRUE, dffits = TRUE, covarianceRatio = TRUE,
      leverage = TRUE, mahalanobis = TRUE, vovkSellke = TRUE)
@@ -144,7 +144,7 @@ compareModuleDisplay <- function(output, chromium, chromeFlags) {
     metadata <- sum(vapply(onTables, function(table) {
       sum(vapply(table$data, function(row) is.character(row$.miPooling) && startsWith(row$.miPooling, "{"), FALSE))
     }, 0L))
-    stopifnot(identical(metadata, switch(scenario, blocks = 7L, noCoefficients = 6L, defaults = 3L)))
+    stopifnot(identical(metadata, switch(scenario, blocks = 9L, noCoefficients = 8L, defaults = 3L)))
 
     originalDom <- domTables(runs[1L])
     if (length(originalDom) != length(oldTables))

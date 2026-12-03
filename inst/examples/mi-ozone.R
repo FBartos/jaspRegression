@@ -13,7 +13,7 @@ models <- list(
 analyse <- function(dat) {
   runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ Ozone, covariates = ~ Temp,
-                     modelTerms = models, coefficientCi = TRUE, fChange = TRUE, miPooling = TRUE),
+                     modelTerms = models, coefficientCi = TRUE, fChange = TRUE, rSquaredChange = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }

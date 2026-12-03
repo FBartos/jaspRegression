@@ -67,7 +67,7 @@ expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "F")
 expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 5L, "df"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 1L, "F"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "MS"))
-expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable", "coeffCovMatrixTable", "descriptivesTable", "collinearityTable", "influenceTable")))
+expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable", "coeffCovMatrixTable", "descriptivesTable", "collinearityTable", "influenceTable", "residualsTable", "partialCorTable")))
 
 # Cook's distance uses only each saved case ID and its unrounded distance.
 caseTable <- native$modelContainer_influenceTable
@@ -331,8 +331,68 @@ checkBeta <- function(row, standardizedFits, term) {
   expect_equal(row$standCoeff, ref$estimate[ref$term == term], tolerance = 1e-10)
 }
 summaryRows <- native$modelContainer_summaryTable$data
+# Independent signed correlations by residualization and whole-factor
+# magnitudes by the change in explained variance.
+byFit <- vapply(cholesterol$full$analyses, function(fit) {
+  d <- model.frame(fit)
+  bx <- residuals(lm(bmi ~ age, d))
+  by <- residuals(lm(chl ~ age, d))
+  reduced <- summary(lm(chl ~ bmi, d))$r.squared
+  gain <- summary(fit)$r.squared - reduced
+  c(part = cor(bx, d$chl), partial = cor(bx, by), agePart = sqrt(gain), agePartial = sqrt(gain / (1 - reduced)))
+}, numeric(4))
+cors <- cholesterol$jasp$modelContainer_partialCorTable
+for (field in c("part", "partial")) {
+  rows <- cors[[field]]
+  bmi <- rows[rows$modelId == "model1" & rows$termId == "bmi", ]
+  age <- rows[rows$modelId == "model1" & rows$termId == "age", ]
+  expect_equal(bmi[[field]], tanh(mean(atanh(byFit[field, ]))), tolerance = 1e-10)
+  expect_identical(bmi$method, "fisherZ")
+  mag <- if (field == "part") "agePart" else "agePartial"
+  expect_equal(age[[field]], sqrt(mean(byFit[mag, ]^2)), tolerance = 1e-10)
+  expect_identical(age$method, "rmsPoint")
+  expect_equal(tail(vapply(native$modelContainer_partialCorTable$data, `[[`, 0, field), 2), c(bmi[[field]], age[[field]]))
+}
+binaryBlocks <- list(list(name = "model0", title = "Additive", components = list("wt", "am")),
+                     list(name = "model1", title = "Interaction", components = list("wt", "am", c("wt", "am"))))
+binaryRuns <- lapply(c(0, 0.2), function(offset) {
+  dat <- transform(mtcars, am = factor(am), mpg = mpg + offset * seq_along(mpg))
+  runAnalysisSyntax(jaspRegression::RegressionLinear(data = dat, dependent = ~ mpg, covariates = ~ wt, factors = ~ am,
+    modelTerms = binaryBlocks, partAndPartialCorrelation = TRUE, miPooling = TRUE), view = FALSE, quiet = TRUE)[c("status", "results")]
+})
+binary <- cholesterol$poolJaspResults(binaryRuns, binaryRuns[[1]])$modelContainer_partialCorTable$partial
+mod0 <- subset(binary, modelId == "model0")
+expect_identical(mod0$method[mod0$termId == "am"], "rmsPoint")
+expect_true(mod0$partial[mod0$termId == "wt"] < 0)
+redundant <- which(binary$modelId == "model1" & binary$termId == "wt")
+expect_length(redundant, 1L)
+expect_true(is.na(binary$partial[redundant]))
+expect_false(is.na(attr(binary, "poolingFailure")[redundant]))
+poolSigned <- function(x) cholesterol$.jaspPoolingRules$correlationPoint$pool(
+  lapply(x, function(r) list(estimate = r, scale = "signed")), NULL, NULL, "")$estimate
+expect_equal(poolSigned(c(-1, -1)), -1)
+expect_error(poolSigned(c(-1, -.9)), "perfect signed correlation")
 checkFit(summaryRows[[1]], cholesterol$reduced)
 checkFit(summaryRows[[2]], cholesterol$full)
+expectedChange <- diff(c(0, vapply(list(cholesterol$reduced, cholesterol$full),
+                                  function(fits) unname(mice::pool.r.squared(fits)[1, "est"]), 0)))
+expect_equal(vapply(summaryRows, `[[`, 0, "R2c"), expectedChange, tolerance = 1e-10)
+expect_equal(cholesterol$jasp$modelContainer_summaryTable$R2c$R2c, expectedChange, tolerance = 1e-10)
+missingPrevious <- cholesterol$jaspResults[1:3]
+missingPrevious[[1]]$results$modelContainer$collection$modelContainer_summaryTable$data[[1]]$R2 <- 1
+deltaRows <- cholesterol$poolJaspAnalysis(missingPrevious, cholesterol$poolingReference)$results$modelContainer$collection$modelContainer_summaryTable$data
+expect_identical(vapply(deltaRows, `[[`, "", "R2c"), c("NA", "NA"))
+expect_true(is.finite(deltaRows[[2]]$R2))
+fitSummaries <- lapply(cholesterol$full$analyses, function(fit) {
+  x <- cbind(fitted(fit), residuals(fit), scale(fitted(fit)), rstandard(fit))
+  apply(x, 2L, function(v) c(min = min(v), max = max(v), mean = mean(v), variance = var(v)))
+})
+average <- Reduce(`+`, fitSummaries) / length(fitSummaries)
+resRows <- native$modelContainer_residualsTable$data
+for (stat in c("min", "max", "mean"))
+  expect_equal(vapply(resRows, `[[`, 0, stat), unname(average[stat, ]), tolerance = 1e-10)
+expect_equal(vapply(resRows, `[[`, 0, "SD"), unname(sqrt(average["variance", ])), tolerance = 1e-10)
+expect_equal(vapply(resRows, `[[`, 0, "N"), rep(25, 4))
 for (i in 1:2) {
   fits <- list(cholesterol$reduced, cholesterol$full)[[i]]$analyses
   # Independent complete-data decomposition for these unweighted, centered fits.
@@ -390,6 +450,7 @@ perfect[[1]] <- ozone$jaspResults[[1]]
 mixed <- ozone$poolJaspAnalysis(perfect, reference = ozone$poolingReference)$results$modelContainer$collection
 expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R2, "NA")
 expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R, "NA")
+expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R2c, "NA")
 near <- lapply(ozone$jaspResults, changeR2, value = 1 - .Machine$double.eps)
 nearR2 <- ozone$poolJaspResults(near, reference = ozone$poolingReference)$modelContainer_summaryTable$modelFit$R2[2]
 expect_lt(nearR2, 1)
@@ -409,6 +470,9 @@ ineligible <- list(list(id = "m", label = "m", referenceOnly = FALSE, df = 8, fi
 expect_error(jaspRegression:::.miTablePlan(list(m = mi("model"), root = mi("R"), adj = mi("R2", adjusted = TRUE)),
                                           ineligible), "requires raw R2")
 expect_equal(names(ozone$.jaspPoolingRules$adjustedFisherR2$statistics), "R2")
+badChange <- list(m = mi("model"), adj = mi("R2", adjusted = TRUE),
+                  change = mi("derived", from = "adj", operation = "difference", ref = "previous", first = 0))
+expect_error(jaspRegression:::.miTablePlan(badChange, ineligible), "raw R2 source")
 pointPlan <- jaspRegression:::.miTablePlan(list(m = mi("model"), value = mi("gen")), ineligible)
 expect_identical(jsonlite::parse_json(pointPlan$descriptor)$outputs[[1]]$rule, "meanPoint")
 
@@ -419,7 +483,8 @@ for (variant in c("weighted", "noIntercept")) {
     dat <- mice::complete(ozone$imp, i)
     dat$w <- 1 + seq_len(nrow(dat)) / nrow(dat)
     opts <- list(data = dat, dependent = ~ Ozone, covariates = ~ Temp,
-                 modelTerms = ozone$models[2], miPooling = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE)
+                 modelTerms = ozone$models[2], miPooling = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE,
+                 rSquaredChange = TRUE, partAndPartialCorrelation = TRUE)
     if (variant == "weighted") opts$weights <- ~ w else opts$interceptTerm <- FALSE
     jaspTools::runAnalysisSyntax(do.call(jaspRegression::RegressionLinear, opts),
                                  view = FALSE, quiet = TRUE)[c("status", "results")]
@@ -438,6 +503,8 @@ for (variant in c("weighted", "noIntercept")) {
   expect_equal(raw$.miReferenceLogLik, as.numeric(logLik(null)))
   expect_true(is.finite(pooled$modelContainer_coeffCovMatrixTable$data[[1]]$Temp))
   expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R2, "\u2014")
+  expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R2c, "\u2014")
+  expect_identical(pooled$modelContainer_partialCorTable$data[[1]]$part, "NA")
   expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R, "\u2014")
   lastSlope <- function(collection) tail(collection$modelContainer_coeffTable$data, 1)[[1]]$standCoeff
   slopes <- vapply(runs, function(run) lastSlope(run$results$modelContainer$collection), 0)
@@ -618,7 +685,7 @@ for (i in seq_along(scaledRuns)) {
   dat$bmi <- dat$bmi * 1e9
   scaledRuns[[i]] <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
-                     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
+                     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE, partAndPartialCorrelation = TRUE, residualStatistic = TRUE, rSquaredChange = TRUE,
                      residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticCooksDistanceThreshold = 4 / nrow(dat),
                      leverage = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
@@ -636,7 +703,7 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
   jaspSyntax::clearDatasetState()
   result <- jaspRegression::RegressionLinear(data = mice::complete(cholesterol$imp, i),
     dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
-    modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
+    modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE, partAndPartialCorrelation = TRUE, residualStatistic = TRUE, rSquaredChange = TRUE,
     residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticCooksDistanceThreshold = 4 / nrow(cholesterol$imp$data),
     leverage = TRUE, miPooling = TRUE)
   result$.__enclos_env__$private$getResults()

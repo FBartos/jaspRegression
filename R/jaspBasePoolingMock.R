@@ -1,6 +1,8 @@
 # Prototype of jaspBase's table API. See examples/mi-pooling.md for the port.
-mi <- function(stat, term = NULL, pool = NULL, test = NULL, ref = NULL, level = NULL, adjusted = NULL, threshold = NULL) {
-  list(stat = stat, term = term, pool = pool, test = test, ref = ref, level = level, adjusted = adjusted, threshold = threshold)
+mi <- function(stat, term = NULL, pool = NULL, test = NULL, ref = NULL, level = NULL, adjusted = NULL, threshold = NULL,
+               from = NULL, operation = NULL, first = NULL) {
+  list(stat = stat, term = term, pool = pool, test = test, ref = ref, level = level, adjusted = adjusted, threshold = threshold,
+       from = from, operation = operation, first = first)
 }
 
 miModel <- function(id) structure(id, class = "miModelReference")
@@ -107,14 +109,15 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
       }
       super$setData(data)
     },
-    addRows = function(rows, rowNames = NULL, miKey = NULL) {
+    addRows = function(rows, rowNames = NULL, miKey = NULL, miScale = NULL) {
       if (private$plain()) return(super$addRows(private$markPlainRows(rows), rowNames))
       if (private$capture && !is.null(private$models)) {
         design <- !is.null(private$scaledCrossproduct)
         if (is.data.frame(rows) && !design) {
           if (length(miKey) != nrow(rows)) stop("Supply one pooling row key per data frame row.")
+          if (!is.null(miScale) && length(miScale) != nrow(rows)) stop("Supply one correlation scale per row.")
           for (i in seq_len(nrow(rows)))
-            self$addRows(as.list(rows[i, , drop = FALSE]), rowNames = rowNames[i], miKey = miKey[i])
+            self$addRows(as.list(rows[i, , drop = FALSE]), rowNames = rowNames[i], miKey = miKey[i], miScale = miScale[i])
           return(invisible(NULL))
         }
         first <- is.null(private$plan)
@@ -139,6 +142,13 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
               stop("A collinearity block must identify one registered model.")
             rows$.miModelId <- block$id
             rows$.miGram <- c(block$gram, rep("", nrow(rows) - 1L))
+          } else if (isTRUE(plan$correlation)) {
+            if (is.null(block) || !is.character(miKey) || length(miKey) != 1L || is.na(miKey) || !nzchar(miKey) ||
+                !is.character(miScale) || length(miScale) != 1L || is.na(miScale))
+              stop("A correlation row requires its registered model, term key and scale.")
+            rows$.miModelId <- block$id
+            rows$.miTermId <- decodeColNames(miKey)
+            rows$.miScale <- if (block$fisherR2) miScale else "unsupportedFit"
           } else {
             if (is.null(block)) stop("Unregistered model in pooling table: ", label)
             key <- if (is.null(miKey)) "" else as.character(miKey)
@@ -279,7 +289,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   annotations <- annotations[!generic]
   valid <- vapply(annotations, function(a) is.list(a) && is.character(a$stat) &&
                     length(a$stat) == 1L && !is.na(a$stat) &&
-                    all(vapply(a[intersect(names(a), c("pool", "ref", "test", "term", "adjusted", "threshold"))], is.null, FALSE)), FALSE)
+                    all(vapply(a[setdiff(names(a), c("stat", "level"))], is.null, FALSE)), FALSE)
   if (!all(valid)) .miDeclarationError("Invalid scalar contrast column declaration.")
   roles <- vapply(annotations, `[[`, "", "stat")
   required <- c("id", "coef", "se", "df")
@@ -316,7 +326,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   for (field in names(annotations)) {
     a <- annotations[[field]]
     if (!is.list(a) || anyDuplicated(names(a)) ||
-        !all(names(a) %in% c("stat", "term", "pool", "test", "ref", "level", "adjusted", "threshold")) ||
+        !all(names(a) %in% c("stat", "term", "pool", "test", "ref", "level", "adjusted", "threshold", "from", "operation", "first")) ||
         !is.character(a$stat) || length(a$stat) != 1L || is.na(a$stat))
       .miDeclarationError("Invalid pooling role on column ", field, ".")
     if (!is.null(a$term) && (!a$stat %in% c("covariance", "varianceProportion") ||
@@ -329,7 +339,15 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
       .miDeclarationError("Invalid confidence level on column ", field, ".")
     if ((!is.null(a$pool) || !is.null(a$threshold)) && a$stat != "gen")
       .miDeclarationError("Unsupported pooling rule on column ", field, ".")
-    if ((!is.null(a$ref) || !is.null(a$test)) && a$stat != "F")
+    if (a$stat == "derived") {
+      if (!identical(a$operation, "difference") || !identical(a$ref, "previous") ||
+          !is.character(a$from) || length(a$from) != 1L || !a$from %in% names(annotations) ||
+          !identical(annotations[[a$from]]$stat, "R2") || isTRUE(annotations[[a$from]]$adjusted) ||
+          !is.numeric(a$first) || length(a$first) != 1L || !is.finite(a$first))
+        .miDeclarationError("A derived difference requires a raw R2 source, previous reference and finite first baseline.")
+    } else if (any(!vapply(a[c("from", "operation", "first")], is.null, FALSE)))
+      .miDeclarationError("Only a derived column accepts from, operation and first.")
+    if ((!is.null(a$ref) && !a$stat %in% c("F", "derived")) || (!is.null(a$test) && a$stat != "F"))
       .miDeclarationError("Only an F column accepts a comparison in this mock: ", field, ".")
     if (!is.null(a$test) && (!identical(a$test, "overall") || !is.null(a$ref)))
       .miDeclarationError("Invalid test or conflicting comparison on column ", field, ".")
@@ -337,6 +355,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   stat <- vapply(annotations, `[[`, "", "stat")
   if (!is.null(scaledCrossproduct)) return(.miDesignPlan(annotations, models, scaledCrossproduct))
   if ("covariance" %in% stat) return(.miCovariancePlan(annotations, models))
+  if ("correlation" %in% stat) return(.miCorrelationPlan(stat, models))
   fitFields <- names(stat)[stat == "R2"]
   independent <- stat %in% c("gen", "R2")
   columns <- setNames(names(stat)[!independent], stat[!independent])
@@ -353,7 +372,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   Fspec <- if ("F" %in% stat) annotations[[col("F")]]
   supported <- if (coefficient) c("model", "id", "gen", "coef", "se", "t", "df", "p", "lower", "upper") else
     if (anova) c("model", "id", "gen", "df", "F", "p") else
-      c("model", "R", "R2", "gen", "F", "df1", "df2", "p")
+      c("model", "R", "R2", "gen", "F", "df1", "df2", "p", "derived")
   unknown <- setdiff(stat, supported)
   if (length(unknown)) .miDeclarationError("Unsupported pooling column role: ", unknown[1L])
   role <- if (anova) "overall" else "blockChange"
@@ -444,6 +463,14 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
           rule <- if (adjusted) "adjustedFisherR2" else "fisherR2"
           recipes[[id]] <- recipe(id, rule, list(estimate = field), outputs,
                                   setNames(names(outputs), names(outputs)), carry = carry)
+          if (!adjusted && "derived" %in% stat) {
+            target <- col("derived")
+            spec <- annotations[[target]]
+            delta <- recipe(target, "previousDifference", list(), setNames("difference", target),
+                            setNames(target, target), carry = carry)
+            delta$source <- list(output = id, column = spec$from, first = spec$first)
+            recipes <- c(recipes, list(delta))
+          }
         }
       }
     }
@@ -454,6 +481,27 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   hidden <- unique(c(".miPooling", ".miModels", unlist(lapply(rows, names), use.names = FALSE)))
   list(blocks = blocks, modelColumn = modelCol, hidden = hidden,
        descriptor = do.call(.jaspPoolingDescriptor, unname(recipes)))
+}
+
+.miCorrelationPlan <- function(roles, models) {
+  modelCol <- names(roles)[roles == "model"]
+  rowCol <- names(roles)[roles == "id"]
+  fields <- names(roles)[roles == "correlation"]
+  if (length(modelCol) != 1L || length(rowCol) != 1L || length(fields) + 2L != length(roles))
+    .miDeclarationError("Correlation rows require a model, a term ID and correlation columns.")
+  keys <- c(".miModelId", ".miTermId")
+  recipes <- lapply(fields, function(field) {
+    methodCol <- tail(make.unique(c(field, "method")), 1L)
+    list(id = field, rule = "correlationPoint", keys = keys, missing = "cell",
+         carry = list(modelId = keys[1], termId = keys[2]),
+         inputs = list(estimate = field, scale = ".miScale"),
+         columns = as.list(setNames(c("estimate", "method"), c(field, methodCol))),
+         display = list(labels = as.list(c(modelCol, rowCol)), cells = setNames(list(field), field)))
+  })
+  blocks <- Filter(function(m) !m$referenceOnly, models)
+  names(blocks) <- vapply(blocks, `[[`, "", "label")
+  list(correlation = TRUE, blocks = blocks, modelColumn = modelCol,
+       hidden = c(".miPooling", ".miModels", keys, ".miScale"), descriptor = do.call(.jaspPoolingDescriptor, recipes))
 }
 
 .miDesignPlan <- function(annotations, models, scaledCrossproduct) {

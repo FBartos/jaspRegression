@@ -93,14 +93,14 @@ d2Run <- function(dat) cholesterol$analyse(dat, coefficients = FALSE)
 d2Ref <- cholesterol$jaspPoolingReference(d2Run(cholesterol$referenceData))
 datasets <- mice::complete(cholesterol$imp, "all")[1:6]
 d2Runs <- lapply(datasets, d2Run)
-d2 <- cholesterol$poolJaspResults(d2Runs, d2Ref, model_comparison = "likelihood")
+d2 <- cholesterol$poolJaspResults(d2Runs, d2Ref, rules = list(model_comparison = "likelihood"))
 expect_null(d2$coefficients)
-coefBased <- cholesterol$poolJaspResults(d2Runs, d2Ref, model_comparison = "coefficient")
+coefBased <- cholesterol$poolJaspResults(d2Runs, d2Ref, rules = list(model_comparison = "coefficient"))
 expect_identical(coefBased, cholesterol$poolJaspResults(d2Runs, d2Ref))
 expect_identical(coefBased$blockChange$method, c("Rubin", "D1"))
 expect_identical(d2$blockChange$method, c("D2", "D2"))
 expect_identical(coefBased$descriptiveMeans, d2$descriptiveMeans)
-d2Report <- cholesterol$poolJaspAnalysis(d2Runs, d2Ref, diagnostics = TRUE, model_comparison = "likelihood")
+d2Report <- cholesterol$poolJaspAnalysis(d2Runs, d2Ref, diagnostics = TRUE, rules = list(model_comparison = "likelihood"))
 d2Tables <- d2Report$results$modelContainer$collection
 for (variable in c("chl", "bmi")) {
   x <- lapply(datasets, `[[`, variable)
@@ -127,29 +127,14 @@ expect_null(d2Tables$modelContainer_coeffTable)
 expect_true(is.finite(d2Tables$modelContainer_coeffCovMatrixTable$data[[1]]$bmi))
 expect_equal(d2Tables$modelContainer_summaryTable$data[[2]]$Fc, d2$blockChange$F[2])
 expect_identical(d2Tables$modelContainer_summaryTable_diagnostics$data[[1]]$method, "D2")
-sameD2 <- cholesterol$poolJaspResults(unname(rep(d2Runs[1L], 3L)), d2Ref, model_comparison = "likelihood")
+sameD2 <- cholesterol$poolJaspResults(unname(rep(d2Runs[1L], 3L)), d2Ref, rules = list(model_comparison = "likelihood"))
 expect_true(all(sameD2$overall$df2 == Inf))
 expect_true(all(is.finite(sameD2$overall$p)))
-# A saved single-method recipe still works by default. An unavailable override
-# is a local table error; it must not silently fall back to the other test.
-oldRuns <- lapply(d2Runs, function(run) {
-  for (name in c("modelContainer_anovaTable", "modelContainer_summaryTable")) {
-    table <- run$results$modelContainer$collection[[name]]
-    spec <- jsonlite::parse_json(table$data[[1L]]$.miPooling)
-    joint <- spec$outputs[[1L]]
-    joint$rule <- "likelihoodD2"
-    joint$inputs <- joint$inputs[c("full", "reduced", "testDf")]
-    spec$outputs[[1L]] <- joint
-    table$data[[1L]]$.miPooling <- as.character(jsonlite::toJSON(spec, auto_unbox = TRUE))
-    run$results$modelContainer$collection[[name]] <- table
-  }
-  run
-})
-oldRef <- cholesterol$jaspPoolingReference(oldRuns[[1L]])
-expect_identical(cholesterol$poolJaspResults(oldRuns, oldRef)$overall, d2$overall)
-unsupported <- cholesterol$poolJaspResults(oldRuns, oldRef, model_comparison = "coefficient")
-expect_setequal(names(attr(unsupported, "tableErrors")), c("modelContainer_anovaTable","modelContainer_summaryTable"))
-expect_identical(unsupported$descriptiveMeans, d2$descriptiveMeans)
+for (invalid in list("likelihood", list("likelihood"), list(typo = "likelihood"),
+                     list(model_comparison = "D3"), list(model_comparison = NULL),
+                     list(model_comparison = "coefficient", model_comparison = "likelihood"))) {
+  expect_error(cholesterol$poolJaspResults(d2Runs, d2Ref, rules = invalid), "rules")
+}
 constantMean <- cholesterol$.jaspPoolingRules$sampleMean$pool(rep(list(list(estimate = 4, stdError = 0)), 3), 20, NULL, "")
 expect_equal(constantMean$estimate, 4)
 expect_equal(constantMean$se, 0)
@@ -365,7 +350,6 @@ kept <- poolTables(mixedRuns, on_failure = "drop")
 audit <- attr(kept, "imputations")
 expect_identical(which(audit$retained), 3:8)
 expect_identical(audit$code[1:2], c("analysis", "rows"))
-expect_null(attr(audit, "reference_used"))
 attr(kept, "imputations") <- NULL
 expect_identical(kept, poolTables(good))
 report <- cholesterol$poolJaspAnalysis(mixedRuns, reference = cholesterol$poolingReference, on_failure = "drop")

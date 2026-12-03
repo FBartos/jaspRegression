@@ -5,6 +5,13 @@ mi <- function(stat, id = NULL, pool = NULL, test = NULL, ref = NULL, level = NU
 
 miModel <- function(id) structure(id, class = "miModelReference")
 
+# Both toggle directions must invalidate the tables' hidden metadata, including
+# tables created while capture is off. Leave the underlying model cache alone.
+miCapture <- function(parent, option) {
+  attr(parent, "miCaptureOption") <- option
+  parent
+}
+
 registerMiModel <- function(parent, id, fit, label = id, weights = NULL, referenceOnly = FALSE) {
   models <- attr(parent, "miModels", exact = TRUE)
   if (id %in% names(models) || label %in% vapply(models, `[[`, "", "label"))
@@ -37,7 +44,10 @@ registerMiModel <- function(parent, id, fit, label = id, weights = NULL, referen
 # still use the unmodified jaspBase constructor and its original defaults.
 createJaspTable <- function(..., parent = NULL) {
   if (is.null(parent)) return(jaspBase::createJaspTable(...))
-  .miTable$new(..., models = attr(parent, "miModels", exact = TRUE))
+  table <- .miTable$new(..., models = attr(parent, "miModels", exact = TRUE))
+  option <- attr(parent, "miCaptureOption", exact = TRUE)
+  if (!is.null(option)) table$dependOn(option)
+  table
 }
 
 .miTable <- R6::R6Class("miTable", inherit = jaspBase:::jaspTableR, cloneable = FALSE,

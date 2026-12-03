@@ -31,7 +31,7 @@
 
 .jaspDisplayRecipe <- function(job, id) {
   display <- job$declaration$display
-  if (job$declaration$version != 3L || !is.list(display) || anyDuplicated(names(display)) ||
+  if (!is.list(display) || anyDuplicated(names(display)) ||
       !all(c("labels", "cells") %in% names(display)) ||
       !all(names(display) %in% c("labels", "cells", "related", "confLevel", "note")))
     stop("Expected a native display recipe for ", id, ".", call. = FALSE)

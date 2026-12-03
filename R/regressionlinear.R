@@ -229,7 +229,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     modelContainer$position <- position
     jaspResults[["modelContainer"]] <- modelContainer
   }
-  return(jaspResults[["modelContainer"]])
+  return(miCapture(jaspResults[["modelContainer"]], option = "miPooling"))
 }
 
 .linregCheckPoolingOptions <- function(options, nCases, nComplete) {
@@ -247,7 +247,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   else
     summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]), parent = modelContainer)
 
-  summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC", "miPooling"))
+  summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC"))
   summaryTable$position <- position
   summaryTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -325,7 +325,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateAnovaTable <- function(modelContainer, model, options, position) {
   anovaTable <- createJaspTable(gettext("ANOVA"), parent = modelContainer)
-  anovaTable$dependOn(c("modelFit", "vovkSellke", "miPooling"))
+  anovaTable$dependOn(c("modelFit", "vovkSellke"))
   anovaTable$position <- position
   anovaTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -371,7 +371,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
   coeffTable <- createJaspTable(gettext("Coefficients"), parent = modelContainer)
   coeffTable$dependOn(c("coefficientEstimate", "coefficientCi", "coefficientCiLevel",
-                        "collinearityStatistic", "vovkSellke", "miPooling"))
+                        "collinearityStatistic", "vovkSellke"))
   coeffTable$position <- position
   coeffTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -637,7 +637,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateCoefficientsCovarianceMatrixTable <- function(modelContainer, model, options, position) {
   covMatTable <- createJaspTable(gettext("Coefficients Covariance Matrix"), parent = modelContainer)
-  covMatTable$dependOn(c("covarianceMatrix", "miPooling"))
+  covMatTable$dependOn("covarianceMatrix")
   covMatTable$position <- position
 
   covMatTable$addColumnInfo(name = "model", title = gettext("Model"), type = "string", combine = TRUE, mi = mi("model"))
@@ -919,7 +919,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateDescriptivesTable <- function(modelContainer, dataset, options, position) {
   descriptivesTable <- createJaspTable(gettext("Descriptives"), parent = modelContainer)
-  descriptivesTable$dependOn(c("descriptives", "miPooling"))
+  descriptivesTable$dependOn("descriptives")
   descriptivesTable$position <- position
 
   descriptivesTable$addColumnInfo(name = "var",  title = "",              type = "string", mi = mi("id"))

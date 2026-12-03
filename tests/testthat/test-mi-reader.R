@@ -101,6 +101,21 @@ test_that("a malformed schema stays on its table and preserves readable model si
   }
   broken$results$first$data[[1L]]$.miModels <- '{"m":["(Intercept)","z"]}'
   expect_error(miReader$poolJaspResults(list(ref, broken), ref), "ordered coefficient names")
+  # The registry lives in the data, even when a saved schema is absent or damaged.
+  for (schema in list(NULL, "broken", list(fields = "broken"))) {
+    broken$results$first$schema <- schema
+    compatible <- broken
+    compatible$results$first$data[[1L]]$.miModels <- ref$results$first$data[[1L]]$.miModels
+    out <- miReader$poolJaspResults(list(ref, compatible), compatible)
+    expect_named(attr(out, "tableErrors"), "first")
+    expect_equal(out$second$score$score, 6)
+    for (pool in list(miReader$poolJaspResults, miReader$poolJaspAnalysis)) {
+      expect_error(pool(list(ref, broken, ref), ref), "ordered coefficient names")
+      out <- pool(list(ref, broken, ref), ref, on_failure = "drop")
+      expect_identical(attr(out, "imputations")$retained, c(TRUE, FALSE, TRUE))
+      expect_error(pool(list(ref, ref), broken), "ordered coefficient names")
+    }
+  }
 })
 
 test_that("excluding a failed run restores tables with healthy retained declarations", {

@@ -275,7 +275,11 @@ validateJaspPoolingDeclarations <- function(reference) {
 
   root <- result[["results"]]
   nodes <- .jaspPoolingNodes(root, "collection")
-  tables <- Filter(function(node) !is.null(node[["schema"]]), nodes)
+  tables <- Filter(function(node) {
+    if (!is.null(node[["schema"]])) return(TRUE)
+    rows <- node[["data"]]
+    is.list(rows) && any(vapply(rows, function(row) is.list(row) && ".miPooling" %in% names(row), FALSE))
+  }, nodes)
   tableIds <- vapply(tables, function(table) as.character(table[["name"]])[1L], "")
   groups <- list()
   name <- result[["name"]]
@@ -302,7 +306,9 @@ validateJaspPoolingDeclarations <- function(reference) {
     row <- source$data[[markedRows[1L]]]
     group <- list()
     parsed <- tryCatch({
-      fields <- vapply(source$schema$fields, function(field) {
+      schema <- source[["schema"]]
+      nativeFields <- if (is.list(schema)) schema[["fields"]]
+      fields <- vapply(nativeFields, function(field) {
         name <- if (is.list(field)) field[["name"]]
         if (is.character(name) && length(name) == 1L) name else NA_character_
       }, "")

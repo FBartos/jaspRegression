@@ -1,17 +1,31 @@
 # Pool one completed JASP analysis per imputation. Supply result envelopes, JSON
 # strings, or JSON file paths. The first retained analysis provides the report layout.
-poolJaspAnalysis <- function(results, conf.level = NULL, on_failure = c("error", "drop"), reference = NULL) {
+poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure = c("error", "drop")) {
   # 1. Identify the annotated tables and match them across imputations.
   on_failure <- match.arg(on_failure)
   analysis <- .findJaspPoolingTables(results, on_failure, reference)
-  conf.level <- .jaspReportConfidenceLevel(analysis$tables, conf.level)
+  if (!is.null(conf.level)) .checkJaspConfidenceLevel(conf.level)
 
   # 2. Pool each table and write its statistics into their native rows and columns.
   pooledTables <- list()
   for (name in names(analysis$tables)) {
     table <- analysis$tables[[name]]
-    values <- .poolJaspTable(table$outputs, conf.level)
-    pooledTables[[name]] <- .renderJaspPoolingTable(table$sources, table$outputs, values)
+    if (is.null(table$error)) {
+      level <- .jaspReportConfidenceLevel(list(table), conf.level)
+      values <- .poolJaspTable(table$outputs, level)
+      rendered <- tryCatch(.renderJaspPoolingTable(table$sources, table$outputs, values), error = identity)
+      if (!inherits(rendered, "error")) {
+        pooledTables[[name]] <- rendered
+        next
+      }
+      table$error <- conditionMessage(rendered)
+    }
+    source <- table$sources[[1L]]
+    source$data <- list()
+    source$footnotes <- list()
+    source$error <- list(errorMessage = paste0("Pooling is unavailable for this table. ",
+                                               .escapeJaspPoolingText(table$error)))
+    pooledTables[[name]] <- list(table = source, methods = character())
   }
 
   # 3. Return the tables to their original collections and add the method legend.
@@ -21,15 +35,18 @@ poolJaspAnalysis <- function(results, conf.level = NULL, on_failure = c("error",
 }
 
 # Numerical interface: one data frame per declared output.
-poolJaspResults <- function(results, conf.level = 0.95, on_failure = c("error", "drop"), reference = NULL) {
+poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = c("error", "drop")) {
   .checkJaspConfidenceLevel(conf.level)
   on_failure <- match.arg(on_failure)
   analysis <- .findJaspPoolingTables(results, on_failure, reference)
   pooled <- list()
   for (table in analysis$tables) {
+    if (!is.null(table$error)) next
     values <- .poolJaspTable(table$outputs, conf.level)
     pooled[names(values)] <- values
   }
+  issues <- .jaspDeclarationIssues(analysis$tables)
+  if (length(issues)) attr(pooled, "tableErrors") <- issues
   if (on_failure == "drop") {
     attr(pooled, "imputations") <- analysis$audit
     if (any(!analysis$audit$retained))

@@ -10,19 +10,23 @@ models <- list(
 )
 
 # The JASP syntax wrapper runs the QML form and regression on each completed dataset.
-jaspResults <- vector("list", imp$m)
-for (i in seq_len(imp$m)) {
-  jaspResults[[i]] <- runAnalysisSyntax(
-    jaspRegression::RegressionLinear(data = complete(imp, i), dependent = ~ Ozone, covariates = ~ Temp,
+analyse <- function(dat) {
+  runAnalysisSyntax(
+    jaspRegression::RegressionLinear(data = dat, dependent = ~ Ozone, covariates = ~ Temp,
                      modelTerms = models, coefficientCi = TRUE, fChange = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
 
+# The runner supplies the intended layout once, before analysing the imputations.
+referenceData <- na.omit(imp$data[c("Ozone", "Temp")])
+poolingReference <- jaspPoolingReference(analyse(referenceData))
+jaspResults <- lapply(seq_len(imp$m), function(i) analyse(complete(imp, i)))
+
 # View the pooled regression report with jaspTools::view(pooledAnalysis).
-pooledAnalysis <- poolJaspAnalysis(jaspResults)
+pooledAnalysis <- poolJaspAnalysis(jaspResults, reference = poolingReference)
 # Compare the temperature model's coefficients and 95% intervals in the console.
-jasp <- poolJaspResults(jaspResults)
+jasp <- poolJaspResults(jaspResults, reference = poolingReference)
 fits <- with(imp, lm(Ozone ~ Temp))
 reference <- summary(pool(fits), conf.int = TRUE)
 cat("\nJASP\n")

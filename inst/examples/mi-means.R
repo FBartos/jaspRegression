@@ -15,9 +15,7 @@ recipe <- list(
 
 # A module normally receives its result container from JASP. Create one here
 # so this example can generate the same table JSON from a standalone R session.
-runs <- vector("list", imp$m)
-for (i in seq_len(imp$m)) {
-  dat <- complete(imp, i)[measures]
+analyse <- function(dat) {
   rows <- data.frame(measure = measures, unit = c("kg/m^2", "mg/dL"), average = colMeans(dat),
                      samplingSE = vapply(dat, sd, 0) / sqrt(nrow(dat)))
   rows$.miCompleteDf <- nrow(dat) - 1L
@@ -27,12 +25,15 @@ for (i in seq_len(imp$m)) {
   result <- jaspBase:::jaspResultsR$new(native)
   result[["descriptives"]] <- table
   native$complete()
-  runs[[i]] <- native$getResults()
+  native$getResults()
 }
 
+poolingReference <- jaspPoolingReference(analyse(na.omit(imp$data[measures])))
+runs <- lapply(seq_len(imp$m), function(i) analyse(complete(imp, i)[measures]))
+
 cat("\nJASP\n")
-pooledAnalysis <- poolJaspAnalysis(runs)
-pooled <- poolJaspResults(runs)$pooledMeans
+pooledAnalysis <- poolJaspAnalysis(runs, reference = poolingReference)
+pooled <- poolJaspResults(runs, reference = poolingReference)$pooledMeans
 print(pooled)
 
 cat("\nmice\n")

@@ -56,20 +56,27 @@ createJaspTable <- function(..., parent = NULL) {
       if (!is.null(private$models)) {
         first <- is.null(private$plan)
         if (first) {
-          private$plan <- .miTablePlan(private$annotations, private$models)
+          private$plan <- tryCatch(.miTablePlan(private$annotations, private$models),
+            jaspMiDeclarationError = function(e) {
+              # Ordinary tables still fill when their pooling declaration fails.
+              marker <- jsonlite::toJSON(list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)
+              list(descriptor = as.character(marker), hidden = c(".miPooling", ".miModels"))
+            })
           for (field in private$plan$hidden)
             super$addColumnInfo(name = field, type = if (field == ".miCompleteDf") "integer" else "string")
         }
         plan <- private$plan
-        label <- rows[[plan$modelColumn]]
-        block <- plan$blocks[[label]]
-        if (is.null(block)) stop("Unregistered model in pooling table: ", label)
-        key <- if (is.null(miKey)) "" else as.character(miKey)
-        if (is.null(miKey) && length(block) != 1L)
-          stop("Supply the row key for a repeated model label: ", label)
-        metadata <- if (is.null(miKey)) block[[1L]] else block[[key]]
-        if (is.null(metadata)) stop("Unknown pooling row in model ", label, ": ", key)
-        rows <- c(rows, metadata)
+        if (!is.null(plan$modelColumn)) {
+          label <- rows[[plan$modelColumn]]
+          block <- plan$blocks[[label]]
+          if (is.null(block)) stop("Unregistered model in pooling table: ", label)
+          key <- if (is.null(miKey)) "" else as.character(miKey)
+          if (is.null(miKey) && length(block) != 1L)
+            stop("Supply the row key for a repeated model label: ", label)
+          metadata <- if (is.null(miKey)) block[[1L]] else block[[key]]
+          if (is.null(metadata)) stop("Unknown pooling row in model ", label, ": ", key)
+          rows <- c(rows, metadata)
+        }
         if (first) {
           rows$.miPooling <- plan$descriptor
           rows$.miModels <- as.character(jsonlite::toJSON(lapply(private$models, `[[`, "terms")))
@@ -104,29 +111,59 @@ createJaspTable <- function(..., parent = NULL) {
 .miReference <- function(ref, i, displayed, models) {
   if (inherits(ref, "miModelReference")) {
     reference <- models[[as.character(ref)]]
-    if (is.null(reference)) stop("Unregistered comparison model: ", ref)
+    if (is.null(reference)) .miDeclarationError("Unregistered comparison model: ", ref)
     return(reference)
   }
   if (identical(ref, "first")) return(displayed[[1L]])
   if (identical(ref, "previous")) return(if (i > 1L) displayed[[i - 1L]])
-  stop("Specify 'first', 'previous', or miModel(id) as the comparison reference.")
+  .miDeclarationError("Specify 'first', 'previous', or miModel(id) as the comparison reference.")
+}
+
+.miDeclarationError <- function(...) {
+  stop(errorCondition(paste0(...), class = "jaspMiDeclarationError", call = NULL))
 }
 
 # Compile annotations into the branch's existing v3 wire format. All column
 # bindings below come from the declarations, including the display targets.
 .miTablePlan <- function(annotations, models) {
+  for (field in names(annotations)) {
+    a <- annotations[[field]]
+    if (!is.list(a) || anyDuplicated(names(a)) ||
+        !all(names(a) %in% c("stat", "id", "pool", "test", "ref", "level")) ||
+        !is.character(a$stat) || length(a$stat) != 1L || is.na(a$stat))
+      .miDeclarationError("Invalid pooling role on column ", field, ".")
+    if (!is.null(a$id) && (!is.character(a$id) || length(a$id) != 1L || is.na(a$id) || !nzchar(a$id)))
+      .miDeclarationError("Invalid estimate family on column ", field, ".")
+    if (!is.null(a$level) && (!a$stat %in% c("lower", "upper") || !is.numeric(a$level) ||
+        length(a$level) != 1L || !is.finite(a$level) || a$level <= 0 || a$level >= 1))
+      .miDeclarationError("Invalid confidence level on column ", field, ".")
+    if (!is.null(a$pool) && !(identical(a$stat, "coef") && !is.null(a$id) && identical(a$pool, "mean")))
+      .miDeclarationError("Unsupported pooling rule on column ", field, ".")
+    if ((!is.null(a$ref) || !is.null(a$test)) && a$stat != "F")
+      .miDeclarationError("Only an F column accepts a comparison in this mock: ", field, ".")
+    if (!is.null(a$test) && (!identical(a$test, "overall") || !is.null(a$ref)))
+      .miDeclarationError("Invalid test or conflicting comparison on column ", field, ".")
+  }
   stat <- vapply(annotations, `[[`, "", "stat")
   primary <- vapply(annotations, function(a) is.null(a$id), FALSE)
   columns <- setNames(names(stat)[primary], stat[primary])
-  if (anyDuplicated(names(columns))) stop("Ambiguous primary pooling column.")
-  col <- function(role) unname(columns[[role]])
+  if (anyDuplicated(names(columns))) .miDeclarationError("Ambiguous primary pooling column.")
+  col <- function(role) {
+    if (!role %in% names(columns)) .miDeclarationError("Missing pooling column role: ", role)
+    unname(columns[[role]])
+  }
   modelCol <- col("model")
   displayed <- Filter(function(m) !m$referenceOnly, models)
   coefficient <- "term" %in% stat
   anova <- "anovaRow" %in% stat
   labels <- as.list(unname(columns[names(columns) %in% c("model", "term", "anovaRow")]))
   Fspec <- if ("F" %in% stat) annotations[[col("F")]]
-  if (anova && !identical(Fspec$test, "overall")) stop("Expected an overall ANOVA test.")
+  supported <- if (coefficient) c("model", "term", "coef", "se", "t", "df", "p", "lower", "upper") else
+    if (anova) c("model", "anovaRow", "sumSquares", "df", "meanSquares", "F", "p") else
+      c("model", "R", "R2", "adjustedR2", "rmse", "F", "df1", "df2", "p")
+  unknown <- setdiff(stat, supported)
+  if (length(unknown)) .miDeclarationError("Unsupported pooling column role: ", unknown[1L])
+  if (anova && !identical(Fspec$test, "overall")) .miDeclarationError("Expected an overall ANOVA test.")
   role <- if (anova) "overall" else "blockChange"
   if (anova) displayed <- Filter(function(m) length(setdiff(m$terms, "(Intercept)")) > 0L, displayed)
 
@@ -174,7 +211,7 @@ createJaspTable <- function(..., parent = NULL) {
     for (field in names(annotations)[!primary]) {
       a <- annotations[[field]]
       if (!identical(a$stat, "coef") || !identical(a$pool, "mean"))
-        stop("The secondary estimate requires an explicit point-mean rule.")
+        .miDeclarationError("The secondary estimate requires an explicit point-mean rule.")
       recipes[[a$id]] <- recipe(a$id, "meanPoint", list(estimate = field), setNames("estimate", field),
                                  setNames(field, field), carry = carry)
     }

@@ -1,3 +1,16 @@
+# Exercise the native bindings on the reference layout, without fitting models
+# or pooling synthetic statistics. NA placeholders keep every numeric cell empty.
+.validateJaspDisplay <- function(source, jobs) {
+  outputs <- lapply(jobs, list)
+  .jaspReportConfidenceLevel(list(list(outputs = outputs)), NULL)
+  values <- lapply(jobs, function(job) {
+    columns <- lapply(job$columns, function(stat) rep(NA_real_, length(job$keys)))
+    as.data.frame(c(job$carry, columns), optional = TRUE)
+  })
+  .renderJaspPoolingTable(list(source), outputs, values)
+  invisible(TRUE)
+}
+
 # Use the confidence level requested by the native tables.
 .jaspReportConfidenceLevel <- function(tables, conf.level) {
   displays <- list()
@@ -19,6 +32,7 @@
 .jaspDisplayRecipe <- function(job, id) {
   display <- job$declaration$display
   if (job$declaration$version != 3L || !is.list(display) || anyDuplicated(names(display)) ||
+      !all(c("labels", "cells") %in% names(display)) ||
       !all(names(display) %in% c("labels", "cells", "related", "confLevel", "note")))
     stop("Expected a native display recipe for ", id, ".", call. = FALSE)
   if (!is.null(display$note))

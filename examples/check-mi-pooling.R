@@ -128,14 +128,14 @@ interactionRuns <- lapply(seq_len(ozone$imp$m), function(i) {
   )[c("status", "results")]
 })
 interactionFits <- with(ozone$imp, lm(scale(Ozone) ~ scale(Temp) + scale(Wind) + scale(I(Temp * Wind))))
-interactionTable <- ozone$poolJaspAnalysis(interactionRuns)$results$modelContainer$collection$modelContainer_coeffTable
+interactionTable <- ozone$poolJaspAnalysis(interactionRuns, reference = interactionRuns[[1]])$results$modelContainer$collection$modelContainer_coeffTable
 checkBeta(interactionTable$data[[4]], interactionFits, "scale(I(Temp * Wind))")
 
 # A structurally empty coefficient may stay empty in every run. A change in
 # estimability between runs invalidates the pool, including the report.
 partial <- ozone$jaspResults
 partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data[[3]]$standCoeff <- NULL
-expect_error(ozone$poolJaspAnalysis(partial), "Imputation 2.*defined estimates")
+expect_error(ozone$poolJaspAnalysis(partial, reference = ozone$poolingReference), "Imputation 2.*defined estimates")
 
 # Exercise the Fisher transform at an exact perfect fit and just inside the boundary.
 changeR2 <- function(run, value) {
@@ -143,13 +143,13 @@ changeR2 <- function(run, value) {
   run
 }
 perfect <- lapply(ozone$jaspResults, changeR2, value = 1)
-expect_equal(ozone$poolJaspResults(perfect)$modelFit$R2[2], 1)
+expect_equal(ozone$poolJaspResults(perfect, reference = ozone$poolingReference)$modelFit$R2[2], 1)
 perfect[[1]] <- ozone$jaspResults[[1]]
-mixed <- ozone$poolJaspAnalysis(perfect)$results$modelContainer$collection
+mixed <- ozone$poolJaspAnalysis(perfect, reference = ozone$poolingReference)$results$modelContainer$collection
 expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R2, "NA")
 expect_identical(mixed$modelContainer_summaryTable$data[[2]]$R, "NA")
 near <- lapply(ozone$jaspResults, changeR2, value = 1 - .Machine$double.eps)
-nearR2 <- ozone$poolJaspResults(near)$modelFit$R2[2]
+nearR2 <- ozone$poolJaspResults(near, reference = ozone$poolingReference)$modelFit$R2[2]
 expect_lt(nearR2, 1)
 expect_equal(nearR2, 1 - .Machine$double.eps, tolerance = .Machine$double.eps)
 
@@ -175,7 +175,7 @@ for (variant in c("weighted", "noIntercept")) {
     jaspTools::runAnalysisSyntax(do.call(jaspRegression::RegressionLinear, opts),
                                  view = FALSE, quiet = TRUE)[c("status", "results")]
   })
-  pooled <- ozone$poolJaspAnalysis(runs)$results$modelContainer$collection
+  pooled <- ozone$poolJaspAnalysis(runs, reference = runs[[1]])$results$modelContainer$collection
   expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R2, "\u2014")
   expect_identical(pooled$modelContainer_summaryTable$data[[1]]$R, "\u2014")
   lastSlope <- function(collection) tail(collection$modelContainer_coeffTable$data, 1)[[1]]$standCoeff
@@ -187,7 +187,8 @@ for (variant in c("weighted", "noIntercept")) {
 runs <- cholesterol$jaspResults
 path <- tempfile(fileext = ".rds")
 saveRDS(runs, path)
-poolTables <- cholesterol$poolJaspResults
+poolTables <- function(results, ..., reference = cholesterol$poolingReference)
+  cholesterol$poolJaspResults(results, reference = reference, ...)
 expect_equal(poolTables(readRDS(path)), cholesterol$jasp)
 unlink(path)
 tables <- runs[[1]]$results$modelContainer$collection
@@ -221,7 +222,7 @@ modelTerms <- jsonlite::parse_json(summaryTable$data[[1]]$.miModels)
 modelTerms[[2L]] <- rev(modelTerms[[2L]])
 summaryTable$data[[1]]$.miModels <- as.character(jsonlite::toJSON(modelTerms, auto_unbox = TRUE))
 changed[[2]]$results$modelContainer$collection$modelContainer_summaryTable <- summaryTable
-expect_error(poolTables(changed), "Imputation 2.*ordered coefficient names")
+expect_error(poolTables(changed, reference = changed[[1]]), "Imputation 2.*ordered coefficient names")
 
 # Identical options and n, but one completed dataset lost an age level.
 summaryOnly <- function(dat) {
@@ -237,7 +238,7 @@ dat$age <- droplevels(dat$age)
 reduced <- summaryOnly(dat)
 expect_identical(full$status, "complete")
 expect_identical(reduced$status, "complete")
-expect_error(poolTables(list(full, reduced)), "Imputation 2.*ordered coefficient names")
+expect_error(poolTables(list(full, reduced), reference = full), "Imputation 2.*ordered coefficient names")
 
 # The intended structure comes from the explicit reference even when a reduced
 # model occurs first and is the majority. It contributes no data to the pool.
@@ -248,14 +249,14 @@ kept <- poolTables(mixedRuns, on_failure = "drop")
 audit <- attr(kept, "imputations")
 expect_identical(which(audit$retained), 3:8)
 expect_identical(audit$code[1:2], c("analysis", "rows"))
-expect_false(attr(audit, "reference_used"))
+expect_null(attr(audit, "reference_used"))
 attr(kept, "imputations") <- NULL
 expect_identical(kept, poolTables(good))
-report <- cholesterol$poolJaspAnalysis(mixedRuns, on_failure = "drop")
+report <- cholesterol$poolJaspAnalysis(mixedRuns, reference = cholesterol$poolingReference, on_failure = "drop")
 expect_identical(attr(report, "imputations"), audit)
 expect_match(introText(report), "6 of 8 imputations", fixed = TRUE)
 expect_match(introText(report), "fit &lt;failed&gt;", fixed = TRUE)
-expect_identical(report$results$modelContainer, cholesterol$poolJaspAnalysis(good)$results$modelContainer)
+expect_identical(report$results$modelContainer, cholesterol$poolJaspAnalysis(good, reference = cholesterol$poolingReference)$results$modelContainer)
 names(mixedRuns) <- paste0("draw", seq_along(mixedRuns))
 reversed <- poolTables(rev(mixedRuns), on_failure = "drop")
 record <- attr(reversed, "imputations")
@@ -268,7 +269,7 @@ expect_error(poolTables(setNames(good, rep("same", length(good))), on_failure = 
 emptyRun <- good[[1]]
 emptyRun$results <- list()
 missingOutput <- c(list(emptyRun), good)
-expect_error(poolTables(missingOutput, on_failure = "drop"), "No annotated tables")
+expect_error(cholesterol$poolJaspResults(missingOutput, on_failure = "drop"), "reference")
 audited <- poolTables(missingOutput, on_failure = "drop", reference = good[[1]])
 expect_identical(attr(audited, "imputations")$code[1], "missing_outputs")
 otherAnalysis <- good
@@ -276,12 +277,12 @@ otherAnalysis[[2]]$name <- "Other analysis"
 expect_error(poolTables(otherAnalysis, on_failure = "drop", reference = good[[1]]), "different analyses")
 
 majorityReduced <- c(rep(list(reduced), 7), rep(list(full), 6))
-expect_error(poolTables(majorityReduced, on_failure = "drop"), "full-structure reference")
+expect_error(cholesterol$poolJaspResults(majorityReduced, reference = NULL), "reference")
 verified <- poolTables(majorityReduced, on_failure = "drop", reference = full)
 expect_identical(which(attr(verified, "imputations")$retained), 8:13)
-expect_true(attr(attr(verified, "imputations"), "reference_used"))
+expect_equal(nrow(attr(verified, "imputations")), length(majorityReduced))
 attr(verified, "imputations") <- NULL
-expect_identical(verified, poolTables(rep(list(full), 6)))
+expect_identical(verified, poolTables(rep(list(full), 6), reference = full))
 expect_error(poolTables(majorityReduced, on_failure = "drop", reference = reduced),
              "reference is missing coefficients")
 expect_error(poolTables(list(reduced, full), on_failure = "drop", reference = full), "Retained 1 of 2")
@@ -304,7 +305,7 @@ expect_match(reason[2], "Finite-df D1 is undefined")
 expect_true(is.finite(strict$blockChange$F[1]))
 expect_true(all(is.finite(strict$overall$F)))
 expect_true(all(is.finite(strict$coefficients$SE)))
-report <- cholesterol$poolJaspAnalysis(pair, on_failure = "drop")
+report <- cholesterol$poolJaspAnalysis(pair, reference = cholesterol$poolingReference, on_failure = "drop")
 expect_true(all(attr(report, "imputations")$retained))
 summaryTable <- report$results$modelContainer$collection$modelContainer_summaryTable
 for (field in c("Fc", "p", "df1", "df2")) {
@@ -319,7 +320,7 @@ singular <- good
 tab <- singular[[1]]$results$modelContainer$collection$modelContainer_anovaTable
 tab$data[[4]]$.miCovariance <- as.character(jsonlite::toJSON(matrix(1, 3, 3)))
 singular[[1]]$results$modelContainer$collection$modelContainer_anovaTable <- tab
-report <- cholesterol$poolJaspAnalysis(singular, on_failure = "drop")
+report <- cholesterol$poolJaspAnalysis(singular, reference = cholesterol$poolingReference, on_failure = "drop")
 expect_true(all(attr(report, "imputations")$retained))
 tab <- report$results$modelContainer$collection$modelContainer_anovaTable
 expect_identical(tab$data[[4]]$F, "NA")
@@ -362,7 +363,7 @@ for (i in seq_along(scaledRuns)) {
   )[c("status", "results")]
 }
 original <- poolTables(cholesterol$jaspResults[seq_along(scaledRuns)])
-rescaled <- poolTables(scaledRuns)
+rescaled <- poolTables(scaledRuns, reference = scaledRuns[[1]])
 expect_equal(rescaled$overall, original$overall, tolerance = 1e-10)
 expect_equal(rescaled$blockChange, original$blockChange, tolerance = 1e-10)
 expect_equal(rescaled$modelFit, original$modelFit, tolerance = 1e-10)
@@ -376,11 +377,13 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
     modelTerms = cholesterol$models, miPooling = TRUE)
   result$.__enclos_env__$private$getResults()
 })
-expect_equal(poolTables(rawResults), original, tolerance = 1e-10)
+expect_equal(poolTables(rawResults, reference = scaledRuns[[1]]), original, tolerance = 1e-10)
 
 # Exercise discovery on a native descriptive-statistics table with custom columns.
 means <- runExample("mi-means.R")
-expect_named(means$poolJaspResults(means$runs), "pooledMeans")
+poolTables <- function(results, ..., reference = means$poolingReference)
+  means$poolJaspResults(results, reference = reference, ...)
+expect_named(poolTables(means$runs), "pooledMeans")
 expect_equal(vapply(means$pooledAnalysis$results$descriptives$data, `[[`, 0, "average"), means$reference$mean, tolerance = 1e-10)
 expect_equal(means$pooled[names(means$reference)], means$reference, tolerance = 1e-10,
              ignore_attr = TRUE)
@@ -426,7 +429,7 @@ renamed <- lapply(meanRuns, function(run) {
   run$results$anotherPhysicalName <- table
   run
 })
-expect_equal(poolTables(renamed), poolTables(meanRuns))
+expect_equal(poolTables(renamed, reference = renamed[[1]]), poolTables(meanRuns))
 wrongUnits <- meanRuns
 wrongUnits[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
 expect_error(poolTables(wrongUnits), "carried|estimands")
@@ -436,12 +439,13 @@ for (i in seq_along(differentLabel)) {
   differentLabel[[i]]$results$descriptives$data[[1]]$.miPooling <- sub('"identity":["unit"]', '"identity":[]', descriptor, fixed = TRUE)
 }
 differentLabel[[2]]$results$descriptives$data[[1]]$unit <- "lb/in^2"
-expect_error(poolTables(differentLabel), "carried")
+expect_error(poolTables(differentLabel, reference = differentLabel[[1]]), "carried")
 unknownRule <- meanRuns
 descriptor <- unknownRule[[2]]$results$descriptives$data[[1]]$.miPooling
 unknownRule[[2]]$results$descriptives$data[[1]]$.miPooling <- sub("rubinScalar", "averagePValues", descriptor, fixed = TRUE)
-expect_error(poolTables(unknownRule), "Unsupported pooling rule")
-expect_error(poolTables(unknownRule, on_failure = "drop"), "Unsupported pooling rule")
+expect_match(unname(attr(poolTables(unknownRule), "tableErrors")), "Unsupported pooling rule")
+expect_true(all(attr(poolTables(unknownRule, on_failure = "drop"), "imputations")$retained))
+expect_error(means$validateJaspPoolingDeclarations(unknownRule[[2]]), "descriptives: Unsupported pooling rule")
 missingColumn <- meanRuns
 missingColumn[[1]]$results$descriptives$data[[1]]$samplingSE <- NULL
 expect_error(poolTables(missingColumn), "samplingSE")
@@ -457,7 +461,7 @@ expect_error(poolTables(missingRows), "pooling metadata")
 misspelled <- meanRuns
 descriptor <- misspelled[[1]]$results$descriptives$data[[1]]$.miPooling
 misspelled[[1]]$results$descriptives$data[[1]]$.miPooling <- sub('"outputs"', '"outputss"', descriptor, fixed = TRUE)
-expect_error(poolTables(misspelled), "metadata")
+expect_match(unname(attr(poolTables(misspelled), "tableErrors")), "metadata")
 tinyUnits <- lapply(meanRuns, function(run) {
   run$results$descriptives$data <- lapply(run$results$descriptives$data, function(row) {
     row$average <- row$average * 1e-161
@@ -492,16 +496,62 @@ comparisonRun <- function(dat, reference, onlyFirst = FALSE) {
 }
 completed <- mice::complete(cholesterol$imp, "all")
 firstRuns <- lapply(completed, comparisonRun, reference = "first")
-first <- poolTables(firstRuns)$blockChange
+first <- poolTables(firstRuns, reference = firstRuns[[1]])$blockChange
 expect_identical(first$referenceModelId, rep("null", 2L))
 checkTest(subset(first, modelId == "bmi"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
 checkTest(subset(first, modelId == "full"), mice::D1(cholesterol$full)$result[1, 1:4], "D1")
-external <- poolTables(lapply(completed, comparisonRun, reference = jaspRegression:::miModel("baseline")))$blockChange
+externalRuns <- lapply(completed, comparisonRun, reference = jaspRegression:::miModel("baseline"))
+external <- poolTables(externalRuns, reference = externalRuns[[1]])$blockChange
 expect_true(all(external$referenceModelId == "baseline"))
 checkTest(subset(external, modelId == "bmi"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
 checkTest(subset(external, modelId == "full"), mice::D1(cholesterol$full)$result[1, 1:4], "D1")
 empty <- lapply(completed[1:2], comparisonRun, reference = "first", onlyFirst = TRUE)
-expect_equal(nrow(poolTables(empty)$blockChange), 0L)
-expect_error(comparisonRun(completed[[1L]], jaspRegression:::miModel("unknown")), "Unregistered")
+expect_equal(nrow(poolTables(empty, reference = empty[[1]])$blockChange), 0L)
+badDeclaration <- comparisonRun(completed[[1L]], jaspRegression:::miModel("unknown"))
+badReference <- cholesterol$jaspPoolingReference(badDeclaration)
+expect_error(cholesterol$validateJaspPoolingDeclarations(badReference), "comparisons: Unregistered")
+badReport <- cholesterol$poolJaspAnalysis(rep(list(badDeclaration), 2L), reference = badReference)
+expect_match(badReport$results$comparisons$error$errorMessage, "Unregistered")
+
+# Only the affected table becomes unavailable, in both modes and both interfaces.
+breakTable <- function(run, problem) {
+  tab <- run$results$modelContainer$collection$modelContainer_coeffTable
+  spec <- jsonlite::parse_json(tab$data[[1]]$.miPooling)
+  if (problem == "rule") spec$outputs[[1]]$rule <- "unknownRule"
+  if (problem == "display") spec$outputs[[1]]$display$cells$SE <- "absentOutput"
+  if (problem == "binding") spec$outputs[[1]]$inputs$estimate <- "typo"
+  tab$data[[1]]$.miPooling <- as.character(jsonlite::toJSON(spec, auto_unbox = TRUE))
+  run$results$modelContainer$collection$modelContainer_coeffTable <- tab
+  run
+}
+good <- cholesterol$jaspResults[1:6]
+for (mode in c("error", "drop")) {
+  expect_error(cholesterol$poolJaspAnalysis(good, on_failure = mode), "reference")
+  expect_error(cholesterol$poolJaspResults(good, reference = NULL, on_failure = mode), "reference")
+}
+valid <- cholesterol$poolJaspResults(good, reference = cholesterol$poolingReference)
+expect_true(cholesterol$validateJaspPoolingDeclarations(cholesterol$poolingReference))
+for (problem in c("rule", "display", "binding")) {
+  broken <- lapply(good, breakTable, problem = problem)
+  ref <- cholesterol$jaspPoolingReference(broken[[1]])
+  expect_error(cholesterol$validateJaspPoolingDeclarations(ref), "coeffTable")
+  for (mode in c("error", "drop")) {
+    # Exercise both a broken module declaration and a single bad result.
+    for (persistent in c(TRUE, FALSE)) {
+      input <- if (persistent) broken else c(good[1], broken[2], good[3:6])
+      reference <- if (persistent) ref else cholesterol$poolingReference
+      values <- cholesterol$poolJaspResults(input, reference = reference, on_failure = mode)
+      expect_named(attr(values, "tableErrors"), "modelContainer_coeffTable")
+      expect_setequal(names(values), setdiff(names(valid), c("coefficients", "standardized")))
+      expect_identical(values$overall, valid$overall)
+      if (mode == "drop") expect_true(all(attr(values, "imputations")$retained))
+      report <- cholesterol$poolJaspAnalysis(input, reference = reference, on_failure = mode)
+      tabs <- report$results$modelContainer$collection
+      expect_match(tabs$modelContainer_coeffTable$error$errorMessage, "Pooling is unavailable")
+      expect_length(tabs$modelContainer_coeffTable$data, 0L)
+      expect_equal(tabs$modelContainer_anovaTable$data[[1]]$F, valid$overall$F[1L])
+    }
+  }
+}
 
 cat("All three examples and all table-pooling checks passed.\n")

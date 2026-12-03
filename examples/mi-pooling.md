@@ -44,7 +44,7 @@ JASP's RMSE is its residual standard error. Pool the completed fits' residual va
 
 The Standardized column averages each coefficient after JASP standardizes it within its completed dataset. Pooling stops if the set of defined coefficient estimates changes between imputations. Intercepts and factor contrasts stay empty. Continuous interactions follow JASP's standardization of the product term. The SE, test, and interval columns refer to the unstandardized coefficient. Model R and standardized slopes use different pooling transformations, so their absolute values can differ even with a single predictor. [Van Ginkel (2020)](https://doi.org/10.1007/s11336-020-09696-4)
 
-Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save `jaspResults` with `saveRDS()` and pass the result of `readRDS()` to `poolJaspResults()`.
+Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save both `jaspResults` and `poolingReference` with `saveRDS()` and supply them to the pooler after reopening.
 The finite-df D1 calculation follows the tested versions of mice and mitml. With very few imputations its denominator df can be degenerate. For example, with three imputations and a two-parameter hypothesis the routine can return df of 4 or an undefined result, depending on the data. The pooler preserves finite positive results for parity with mice and returns `NA` for the affected test with a footnote explaining an undefined F or denominator df.
 
 ## What makes results comparable
@@ -62,21 +62,40 @@ These checks establish compatibility for a declared rule. For ordinary fixed-ran
 
 ## Failed imputations
 
-Both entry points use the same reference policy. Strict mode (the default) compares completed runs with each other and stops on a preflight mismatch. Drop mode can discard a run that declares its own failure. Only deciding which of two individually valid but incompatible structures to retain requires an external reference. Either mode can optionally check against a known full-structure result. A model used as the reference for F Change serves a different purpose: it defines the hypothesis within each imputation.
+Both entry points require the same explicit `reference` in strict and drop mode. The runner builds it once from the intended full design, before processing imputations. In this mock the regression examples reuse their analysis function on complete reference rows, and the cholesterol example verifies that all intended factor levels are represented. A complete-case subset is suitable only when it preserves the intended design and estimability. For the native integration, the runner should obtain the structure directly from the analysis and its known full design. It should never infer the target from the first or most frequent imputed fit. The F Change reference model has a separate purpose: it defines a hypothesis within one imputation.
 
 ```r
-pooled <- poolJaspResults(jaspResults, on_failure = "drop", reference = fullStructureRun)
+poolingReference <- jaspPoolingReference(fullStructureRun)
+pooled <- poolJaspResults(jaspResults, reference = poolingReference, on_failure = "drop")
 attr(pooled, "imputations")  # original index, retained flag, reason code and message
-report <- poolJaspAnalysis(jaspResults, on_failure = "drop", reference = fullStructureRun)
+report <- poolJaspAnalysis(jaspResults, reference = poolingReference, on_failure = "drop")
 jaspTools::view(report)
 ```
 
-- **With a reference**, preflight compares each run with the intended model, outputs, ordered keys and table layout. A run that lost a factor level can be excluded even if it is the first run or most runs lost that level. A run that reveals a larger model than the reference signals an incomplete reference and stops the operation. The reference supplies structure only. Its estimates, SEs and residual df do not enter a pooled calculation, and passing a run as the reference never counts it a second time.
-- **Without a reference**, preflight can exclude a run that identifies its own failure, such as a JASP fit error, an invalid SE or a missing row required by its own declaration. The remaining completed results must agree. If two individually valid structures disagree, the caller must identify the intended structure. Run order and majority vote cannot establish which fit is correct. Agreement alone cannot detect a term missing from every run.
-- **One retained set applies to the whole report.** At least two runs must survive. Every estimate, variance, df calculation and display uses those same runs and their actual count. The first retained run supplies the display layout. A disagreement in complete-data df among retained fixed-model fits or an unsupported recipe still stops pooling. After preflight, a numerical failure affects only that rule on that row. Its statistics become typed `NA` values, and the report attaches the reason to the affected cells, including a denominator df displayed on a related row. The numerical output stores the row-aligned reasons in `attr(output, "poolingFailure")`. The pooler never searches for a subset that makes a pooled test succeed.
-- **Reporting.** The report gives the retained and attempted counts and lists each exclusion. Both entry points attach the preflight record in drop mode. Input positions identify the runs; named inputs also retain their supplied IDs. `attr(attr(pooled, "imputations"), "reference_used")` records whether a reference was supplied. The usual named numerical outputs and the default strict report retain their original format.
+- **Reference checks.** Preflight compares each run with the intended model, outputs, ordered keys and table layout. A run that lost a factor level can be excluded even if it is the first run or most runs lost that level. A run that reveals a larger model than the reference signals an incomplete reference and stops the operation. The reference supplies structure only. Its estimates, SEs and residual df do not enter a pooled calculation, and passing a run as the reference never counts it a second time.
+- **One retained set applies to the whole report.** At least two runs must survive. Every estimate, variance, df calculation and display uses those same runs and their actual count. The first retained run supplies the display layout. A disagreement in complete-data df among retained fixed-model fits stops pooling. After preflight, a numerical failure affects only that rule on that row. Its statistics become typed `NA` values, and the report attaches the reason to the affected cells, including a denominator df displayed on a related row. The numerical output stores the row-aligned reasons in `attr(output, "poolingFailure")`. The pooler never searches for a subset that makes a pooled test succeed.
+- **Reporting.** The report gives the retained and attempted counts and lists each exclusion. Both entry points attach the preflight record in drop mode. Input positions identify the runs; named inputs also retain their supplied IDs. The usual named numerical outputs and the default strict report retain their original format.
 
 Exclusion can change inference. For example, if fits fail preferentially when an imputation yields few observations in a treatment group, retained fits represent a selected set of draws. The pooled estimate and its between-imputation variance can both change. Report the exclusions and investigate their causes when interpreting the pooled result.
+
+## Declarations, diagnostics and failure scope
+
+| Situation | Production behaviour and reason |
+|---|---|
+| Missing reference, ambiguous analysis identity or a reference that omits a fitted model | Stop. The intended analysis must be known before choosing eligible imputations. |
+| A run has a fit error, a dropped coefficient, an unusable required SE, or different ordered rows | Strict mode stops; drop mode records the reason and excludes the entire run. Every healthy output then uses the same retained set. |
+| Unknown pooling role or rule, malformed recipe, or invalid cell mapping attributable to a table | Show a pooling error in that table's original position. Omit its numerical outputs and expose the table name and reason in `attr(pooled, "tableErrors")`. An implementation error provides no evidence that an imputation should be discarded. |
+| A declared rule is numerically undefined after selection | Write a footnoted `NA` for that rule and row. Other statistics in the same table still use the retained runs. |
+| Corrupt envelope or ambiguous source table identity | Stop when the pooler cannot establish which analysis or table owns the data. |
+
+For module development and CI, run `validateJaspPoolingDeclarations(poolingReference)` on representative option combinations, including optional columns, empty rows and related ANOVA df rows. It uses the runtime parser, checks column roles, rule inputs and output bindings, and exercises the reference display layout with empty numeric cells. It raises a diagnostic naming the affected tables. It does not fit or pool models. The production report localizes those declaration errors even when the preflight was never run during development.
+
+## Statistical scope for future analyses
+
+- **Individual contrasts.** A contrast estimate and its own SE can use scalar Rubin pooling. The shared options define custom contrast weights. Reuse a stable comparison ID and include conditioning cells when needed. A module that derives cell order from the data must preserve cell identity across imputations. A joint test additionally needs the tested estimate vector and its covariance from the model record.
+- **Sources of inputs.** A table can use its own cells and shared model information. Hiding the Coefficients table must leave a model-comparison test unchanged. The analysis certifies nesting and identifies the tested terms; the pooler checks cross-imputation compatibility.
+- **Scale and uncertainty.** The current standardized slope is a point mean. If the analysis supplies an SE appropriate to that standardized estimand, declare it as a second estimate/SE family and compute the pooled CI from its total variance. For a ratio, pool on the appropriate analysis scale and back-transform the estimate and CI for display. Per-imputation CI endpoints alone do not define scalar Rubin pooling.
+- **Supported inference.** The demo supports scalar Rubin and finite-df D1, plus the explicitly declared descriptive and Fisher-scale rules. A D2 implementation would require the matching complete-data test statistic and df. D3 and D4 require additional likelihood evaluations. Their legend markers reserve symbols for future rules. [mice D2](https://amices.org/mice/reference/D2.html) · [mice D3](https://amices.org/mice/reference/D3.html)
 
 ## What a regression maintainer changes
 

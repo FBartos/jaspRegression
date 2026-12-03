@@ -247,7 +247,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   else
     summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]), parent = modelContainer)
 
-  summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC", "miPooling", "miLikelihoodRatio"))
+  summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC", "miPooling"))
   summaryTable$position <- position
   summaryTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -265,7 +265,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (options$rSquaredChange)
     summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3")
   summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
-                             mi = mi("F", ref = "previous", pool = if (isTRUE(options$miLikelihoodRatio)) "D2"), visible = options$fChange)
+                             mi = mi("F", ref = "previous"), visible = options$fChange)
   if (options$rSquaredChange || options$fChange) {
     summaryTable$addColumnInfo(name = "df1",  title = gettext("df1"),                   type = "integer", mi = mi("df1"))
     summaryTable$addColumnInfo(name = "df2",  title = gettext("df2"),                   type = "integer", mi = mi("df2"))
@@ -325,7 +325,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateAnovaTable <- function(modelContainer, model, options, position) {
   anovaTable <- createJaspTable(gettext("ANOVA"), parent = modelContainer)
-  anovaTable$dependOn(c("modelFit", "vovkSellke", "miPooling", "miLikelihoodRatio"))
+  anovaTable$dependOn(c("modelFit", "vovkSellke", "miPooling"))
   anovaTable$position <- position
   anovaTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -334,7 +334,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number", mi = mi("sumSquares"))
   anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer", mi = mi("df"))
   anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number", mi = mi("meanSquares"))
-  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall", pool = if (isTRUE(options$miLikelihoodRatio)) "D2"))
+  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall"))
   anovaTable$addColumnInfo(name = "p",     title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
   if (options[["method"]] == "enter") {
@@ -918,15 +918,15 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateDescriptivesTable <- function(modelContainer, dataset, options, position) {
-  descriptivesTable <- createJaspTable(gettext("Descriptives"))
-  descriptivesTable$dependOn("descriptives")
+  descriptivesTable <- createJaspTable(gettext("Descriptives"), parent = modelContainer)
+  descriptivesTable$dependOn(c("descriptives", "miPooling"))
   descriptivesTable$position <- position
 
-  descriptivesTable$addColumnInfo(name = "var",  title = "",              type = "string")
-  descriptivesTable$addColumnInfo(name = "N",    title = gettext("N"),    type = "integer")
-  descriptivesTable$addColumnInfo(name = "mean", title = gettext("Mean"), type = "number")
-  descriptivesTable$addColumnInfo(name = "SD",   title = gettext("SD"),   type = "number")
-  descriptivesTable$addColumnInfo(name = "SE",   title = gettext("SE"),   type = "number")
+  descriptivesTable$addColumnInfo(name = "var",  title = "",              type = "string", mi = mi("id"))
+  descriptivesTable$addColumnInfo(name = "N",    title = gettext("N"),    type = "integer", mi = mi("n"))
+  descriptivesTable$addColumnInfo(name = "mean", title = gettext("Mean"), type = "number", mi = mi("mean"))
+  descriptivesTable$addColumnInfo(name = "SD",   title = gettext("SD"),   type = "number", mi = mi("sd"))
+  descriptivesTable$addColumnInfo(name = "SE",   title = gettext("SE"),   type = "number", mi = mi("se"))
 
   variables <- c(options$dependent, unlist(options$covariates))
   variables <- variables[variables != ""]

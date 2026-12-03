@@ -10,12 +10,12 @@ models <- list(
 )
 
 # Store the ordinary JASP results with pooling information attached to their rows.
-analyse <- function(dat, likelihood = FALSE, coefficients = TRUE) {
+analyse <- function(dat, coefficients = TRUE) {
   runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi,
                      factors = ~ age, modelTerms = models, coefficientEstimate = coefficients,
-                     covarianceMatrix = TRUE, coefficientCi = TRUE, fChange = TRUE,
-                     miPooling = TRUE, miLikelihoodRatio = likelihood),
+                     descriptives = TRUE, covarianceMatrix = TRUE, coefficientCi = TRUE, fChange = TRUE,
+                     miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }

@@ -142,7 +142,7 @@ compareModuleDisplay <- function(output, chromium, chromeFlags) {
     metadata <- sum(vapply(onTables, function(table) {
       sum(vapply(table$data, function(row) !is.null(row$.miPooling), FALSE))
     }, 0L))
-    stopifnot(identical(metadata, if (scenario == "blocks") 4L else 3L))
+    stopifnot(identical(metadata, switch(scenario, blocks = 5L, noCoefficients = 4L, defaults = 3L)))
 
     originalDom <- domTables(runs[1L])
     if (length(originalDom) != length(oldTables))

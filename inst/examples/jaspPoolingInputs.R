@@ -19,7 +19,7 @@ validateJaspPoolingDeclarations <- function(reference) {
   vapply(Filter(function(group) !is.null(group$error), groups), `[[`, "", "error")
 }
 
-.findJaspPoolingTables <- function(results, on_failure, reference) {
+.findJaspPoolingTables <- function(results, on_failure, reference, model_comparison) {
   target <- jaspPoolingReference(reference)
   selection <- .selectJaspImputations(results, on_failure, target)
   runs <- selection$runs
@@ -29,8 +29,18 @@ validateJaspPoolingDeclarations <- function(reference) {
     issues <- unique(unlist(lapply(groups, `[[`, "error"), use.names = FALSE))
     outputs <- list()
     if (!length(issues)) {
-      for (id in names(target$groups[[name]]$jobs))
+      for (id in names(target$groups[[name]]$jobs)) {
         outputs[[id]] <- lapply(groups, function(group) group$jobs[[id]])
+        saved <- outputs[[id]][[1L]]$rule
+        if (!saved %in% c("modelComparison", "jointZero", "likelihoodD2")) next
+        chosen <- switch(model_comparison, coefficient = "jointZero", likelihood = "likelihoodD2",
+                         default = if (saved == "modelComparison") "jointZero" else saved)
+        if (saved != "modelComparison" && saved != chosen) {
+          issues <- paste("Saved results lack the inputs for the requested", model_comparison, "comparison.")
+          break
+        }
+        outputs[[id]] <- lapply(outputs[[id]], function(job) { job$rule <- chosen; job })
+      }
     }
     tables[[name]] <- list(sources = lapply(runs, function(run) run$tables[[name]]), outputs = outputs,
                            error = if (length(issues)) paste(issues, collapse = " / "))

@@ -9,7 +9,7 @@ source("inst/examples/mi-means.R")
 source("inst/examples/mi-lm-contrasts.R")
 ```
 
-Each script activates the project's renv environment, restores the dependencies it needs from `renv.lock`, and runs the module from this checkout. The first run can take several minutes while it downloads packages and sets up the jaspTools resources. Later runs reuse the project library. On Windows, building packages from source requires Rtools45.
+The regression and sample-means examples restore their dependencies from `renv.lock`. The standalone contrast and case-diagnostics scripts use that project environment. The first run can take several minutes while it downloads packages and sets up the jaspTools resources. Later runs reuse the project library. On Windows, building packages from source requires Rtools45.
 
 The ozone example tests a single slope. The cholesterol example adds a three-level age factor after BMI. Both keep one ordinary analysis per imputation in `jaspResults` and the pooled JASP report in `pooledAnalysis`. The examples compare their numerical results with mice. After running either regression example, open the individual or pooled report with:
 
@@ -112,7 +112,7 @@ For module development and CI, run `validateJaspPoolingDeclarations(poolingRefer
 
 ### Table and contrast coverage
 
-The frequentist **Linear Regression** form has four poolable tables in this mock. The cholesterol example enables the covariance table; the coefficient table can be hidden independently.
+The frequentist **Linear Regression** form has five poolable tables in this mock. The cholesterol example enables the covariance table; the coefficient table can be hidden independently.
 
 | Native table | Coverage |
 |---|---|
@@ -120,11 +120,18 @@ The frequentist **Linear Regression** form has four poolable tables in this mock
 | ANOVA | Overall regression test, including the residual-row denominator df; descriptive averages for SS/MS and common total df. This is a model omnibus table. It does not provide Type II or Type III tests for each term. |
 | Coefficients | Unstandardized estimates and inference, plus point means of displayed standardized slopes. Factor and interaction coefficients use the fitted model's coding. Separate VIF, tolerance and Vovk–Sellke columns have no pooled rule here. |
 | Coefficients Covariance Matrix | Preserves the native non-intercept upper triangle. Each cell uses the average within-fit covariance plus `(1 + 1/m)` times the between-imputation covariance of the two estimates. Each matrix row carries its own coefficient estimate once. Numerical outputs are named `covariance:<column term>`. |
-| Regression Equations; Descriptives; Part And Partial Correlations | Unannotated. An equation could be rebuilt from pooled slopes and intercept; the means example illustrates a different, annotated Descriptives table. Partial and part correlations need separate statistical rules. |
+| Descriptives | Rubin-pooled mean and SE, common per-variable N, and SD defined as the square root of the mean sample variance. |
+| Regression Equations; Part And Partial Correlations | Unannotated. An equation could be rebuilt from pooled slopes and intercept. Partial and part correlations need separate statistical rules. |
 | Collinearity Diagnostics; Residuals Statistics; Influential Cases | Unannotated. These include eigenvalue/condition diagnostics, ranges over cases, and case-level influence measures. Selected influential cases can change across imputations. Predicted values and residuals saved as dataset columns are separate from these tables. |
 | Bootstrap Coefficients; Response Optimizer Settings, Solution and Optimization Plot Summary | Outside the fixed ordinary-fit pooling workflow, as are forward/backward/stepwise selection. |
 
-**D2 likelihood.** Under *Multiple-imputation pooling data*, enable *Use likelihood-ratio pooling (D2) for model comparisons* (`miLikelihoodRatio = TRUE`). For each test, the adapter saves the actual maximized log-likelihood of the full and reference fits and their parameter-count difference. For an implicit null it evaluates the matching intercept-only or zero model on the full fit's observations with its weights and offset. The pooler combines `2 * (logLikFull - logLikReference)` over the retained runs using D2. The explicit reference and the imputations must use the same method setting. The default keeps scalar Rubin and joint D1. The current fit adapter supports ordinary `lm`; other model classes would have to supply comparable maximized likelihoods. [mice D2](https://amices.org/mice/reference/D2.html)
+**Model-comparison settings.** Enable pooling data once in the regression form. New result files store the tested coefficients/covariance, full and reference log-likelihoods and parameter-count difference for comparisons. Pass `model_comparison` alongside `on_failure` to either pooling entry point. `"coefficient"` uses scalar Rubin or joint D1; `"likelihood"` uses D2. `"default"` uses the coefficient-based procedure for new results and the declared procedure for older single-method saves. Requesting a method absent from an older file reports an error on the affected table. The reference contains structure only and can be reused for both choices. [mice D2](https://amices.org/mice/reference/D2.html)
+
+```r
+# Both calls consume exactly the same completed analyses and reference.
+coefficientReport <- poolJaspAnalysis(jaspResults, poolingReference, model_comparison = "coefficient")
+likelihoodReport  <- poolJaspAnalysis(jaspResults, poolingReference, model_comparison = "likelihood")
+```
 
 **D3 remains a reference comparison in the R-only example.** It tests a nested-model hypothesis while accounting for missing information through likelihoods evaluated again at pooled parameter values. Saving maximized likelihoods supports likelihood D2. Exact general D3 also requires that second evaluation or a model-specific sufficient summary. Omitting D3 leaves the same hypotheses testable via D1/D2 but does not reproduce the D3 statistic, df or p-value. [mice D3](https://amices.org/mice/reference/D3.html)
 
@@ -138,19 +145,22 @@ The other regression forms have additional outputs outside this linear-model sho
 
 Use the default coefficient-based test for the ordinary fixed-model workflow. One restriction uses the squared pooled t; several use D1 and their within-imputation covariance. Select D2 likelihood when the planned analysis calls for a likelihood-ratio comparison of nested models fitted by comparable ML procedures. The setting applies to both the pooled ANOVA F row and F Change, with their associated df and p-values. Choose it before inspecting the pooled results. A smaller observed p-value does not establish a better method. Comparative simulations found several procedures suitable in many ANOVA settings, with performance depending on the design. [Grund, Lüdtke & Robitzsch](https://simongrund1.github.io/publications/2016-methodology/)
 
-### Inputs for the remaining descriptive and diagnostic tables
+### Inputs for the remaining diagnostic tables
 
 | Table | Feasible summary and missing decision or input |
 |---|---|
-| Descriptives | The native table already supplies N, sample mean, SD and SE. Annotate variable ID, mean and SE for scalar pooling with df = N − 1, and carry a common N. For a descriptive SD, one explicit convention is the square root of the mean within-imputation sample variance. Label this convention separately from the inferential SE of the pooled mean. |
 | Part and Partial Correlations | JASP refits after dropping each whole term, then takes signed square roots of ΔR² and ΔR²/(1 − reduced R²). These displayed values suffice for a declared point summary. Inference needs a rule and within-imputation variance appropriate to each effect. A multi-df factor row is a term-level magnitude; JASP uses a positive sign when there is no single matching coefficient. The ordinary single-coefficient partial-correlation rule cannot be applied indiscriminately. |
 | Collinearity Diagnostics | Summaries such as the range of the largest condition index require only the displayed values. To describe one combined standardized predictor geometry, store each fit's aligned, scaled design cross-product, define how to combine it, then recompute the eigensystem. Close eigenvalues can exchange directions across imputations. Averaging variance-decomposition proportions row by row therefore needs a justification. |
 | Residuals Statistics | The existing min, max, mean, SD and N support descriptive summaries across completed fits. To report extrema or SD across cases after pooling each case's prediction or residual, preserve the case IDs and corresponding case-level values. The mean of the completed-data maxima and the maximum of the casewise means are different quantities. |
 | Influential Cases | Retain stable case IDs and each completed fit's diagnostic or flag before filtering. A useful summary is the number of applicable imputations in which each case exceeded the chosen threshold. A filtered list can suffice for flag counts if the complete case roster and eligibility are known; it cannot recover omitted Cook's distances or leverages for magnitude summaries. |
 
+**Part and partial correlation inference.** For a one-df signed partial correlation under ordinary independent Gaussian sampling, pool Fisher z = atanh(r) using approximate within-imputation variance 1/(N − k − 3), where k counts independent control columns excluding the intercept and focal predictor. Back-transform the pooled estimate and interval endpoints with tanh. For a signed one-df semipartial correlation, use a sampling variance appropriate to the increment in R². For example, the modified Aloe–Becker estimator in `statpsych::ci.spcor` uses the signed semipartial correlation, the full model's unadjusted R² and N; use its unrounded Fisher-scale variance for Rubin pooling. These are candidate rules with sampling assumptions. JASP's unsigned multi-df factor effects and weighted fits require their own justification. For testing a factor's contribution, the existing joint model-comparison rule applies. [Partial-correlation Fisher transform](https://online.stat.psu.edu/stat505/Lesson06) · [Semipartial estimator and assumptions](https://search.r-project.org/CRAN/refmans/statpsych/html/ci.spcor.html)
+
+**Worked diagnostic summaries.** [mi-lm-case-diagnostics.R](../inst/examples/mi-lm-case-diagnostics.R) shows both residual summaries, casewise Cook's distances and flag frequencies, and a native-shaped collinearity table from the average normalized cross-product matrix. These are descriptive choices for the analysis model. Van Buuren and Groothuis-Oudshoorn's package paper illustrates residual distributions for a missing-data model (Figure 14). An applied MICE example averages within-imputation Cook's distances by case before applying an influence criterion. [Package paper](https://www.jstatsoft.org/article/view/v045i03/v45i03.pdf#page=45) · [Applied influence example, p. 23](https://www.nber.org/system/files/chapters/c15409/c15409.pdf#page=23)
+
 ### Column declarations
 
-See the three table constructors in [regressionlinear.R](../R/regressionlinear.R). Register the fitted blocks in their analysis order on the common container. Each table receives that container as its parent. The model label already written to each row connects it to its registered ID.
+See the annotated table constructors in [regressionlinear.R](../R/regressionlinear.R). Register the fitted blocks in their analysis order on the common container. Each table receives that container as its parent. The model label already written to each row connects it to its registered ID.
 
 ```r
 modelContainer <- registerMiModel(modelContainer, id = "model0", label = block$title,
@@ -175,7 +185,7 @@ The analysis specifies nested comparisons. The adapter checks that the reference
 
 ## Porting the mock to jaspBase
 
-[R/jaspBasePoolingMock.R](../R/jaspBasePoolingMock.R) holds the proposed jaspBase API, its ordinary-lm adapter and the compatibility code for the demo's version 3 result format. The regression module owns its eligibility checks, column declarations, row keys and model registrations. The mock targets four linear regression tables and an explicit scalar contrast layout. The sample-means example illustrates the existing lower-level wire format.
+[R/jaspBasePoolingMock.R](../R/jaspBasePoolingMock.R) holds the proposed jaspBase API, its ordinary-lm adapter and the compatibility code for the demo's version 3 result format. The regression module owns its eligibility checks, column declarations, row keys and model registrations. The mock targets five linear regression tables and an explicit scalar contrast layout. The sample-means example illustrates the existing lower-level wire format.
 
 1. Move the column declaration helper and model registration API to jaspBase. Put the model registry on the results container and scope its lifetime to the analysis evaluation. Preserve model registration order and separate reference-only models from displayed blocks.
 2. Extend the existing jaspTable R wrapper with the optional column annotation and stable row key. The mock uses an R6 subclass to accept these arguments. Existing calls without annotations still use the ordinary table defaults. The optional `visible` flag keeps the F Change definition available to the pooler when that column is hidden.

@@ -163,7 +163,6 @@ Form
 			label: qsTr("Multiple-imputation pooling data")
 			info: qsTr("Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets.")
 			enabled: regressionMethod.currentValue === "enter" && !bootstrapping.checked && !optimizerSolution.checked && !optimizerPlot.checked
-			CheckBox { name: "miLikelihoodRatio"; label: qsTr("Use likelihood-ratio pooling (D2) for model comparisons") }
 		}
 
 		Common.OutlierComponent { id: outlierComponentt}

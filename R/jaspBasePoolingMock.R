@@ -78,6 +78,18 @@ createJaspTable <- function(..., parent = NULL) {
       if (!is.null(private$contrasts))
         return(super$addRows(private$markContrasts(rows), rowNames))
       if (!is.null(private$models)) {
+        if (any(vapply(private$annotations, function(a) identical(a$stat, "mean"), FALSE))) {
+          if (NROW(rows) && is.null(private$plan)) {
+            private$plan <- tryCatch(.miDescriptivesDescriptor(private$annotations),
+              jaspMiDeclarationError = function(e) as.character(jsonlite::toJSON(
+                list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)))
+            super$addColumnInfo(name = ".miPooling", type = "string")
+            if (is.data.frame(rows)) rows$.miPooling <- c(private$plan, rep("", nrow(rows) - 1L))
+            else if (!is.null(names(rows))) rows$.miPooling <- private$plan
+            else rows[[1L]]$.miPooling <- private$plan
+          }
+          return(super$addRows(rows, rowNames))
+        }
         if (is.data.frame(rows)) {
           if (length(miKey) != nrow(rows)) stop("Supply one pooling row key per data frame row.")
           for (i in seq_len(nrow(rows)))
@@ -118,7 +130,7 @@ createJaspTable <- function(..., parent = NULL) {
   )
 )
 
-.miJointRow <- function(model, reference, role, likelihood) {
+.miJointRow <- function(model, reference, role) {
   id <- ""
   tested <- setdiff(model$terms, "(Intercept)")
   if (!is.null(reference)) {
@@ -127,37 +139,28 @@ createJaspTable <- function(..., parent = NULL) {
       stop("The reference model contains coefficients absent from ", model$id, ".")
     tested <- setdiff(model$terms, reference$terms)
   }
-  if (likelihood) {
-    fields <- list(.miRole = "skip", .miHypothesisId = "", .miReferenceModelId = id,
-                   .miLogLik = NA_real_, .miReferenceLogLik = NA_real_, .miTestDf = 0L)
-    if (!length(tested)) return(fields)
-    fit <- model$fit
-    if (is.null(reference)) {
-      # The native first-block and omnibus tests use an intercept-only (or zero)
-      # baseline. Evaluate its actual likelihood on the full fit's observations.
-      frame <- stats::model.frame(fit)
-      baseline <- data.frame(y = stats::model.response(frame), w = rep(1, nrow(frame)), off = 0)
-      if (!is.null(fit$weights)) baseline$w <- fit$weights
-      if (!is.null(fit$offset)) baseline$off <- fit$offset
-      referenceFit <- stats::lm(if ("(Intercept)" %in% model$terms) y ~ 1 else y ~ 0,
-                                data = baseline, weights = baseline$w, offset = baseline$off)
-    } else referenceFit <- reference$fit
-    fullLL <- stats::logLik(fit)
-    reducedLL <- stats::logLik(referenceFit)
-    fields$.miRole <- role
-    fields$.miHypothesisId <- paste(model$id, role, sep = ":")
-    fields$.miLogLik <- as.numeric(fullLL)
-    fields$.miReferenceLogLik <- as.numeric(reducedLL)
-    fields$.miTestDf <- attr(fullLL, "df") - attr(reducedLL, "df")
-    return(fields)
-  }
-  # An entirely empty comparison still has a typed input schema in v3.
   if (!length(tested)) return(list(.miRole = "skip", .miHypothesisId = "", .miReferenceModelId = id,
-                                   .miTermIds = "[]", .miEstimates = "[]", .miCovariance = "[]"))
+    .miTermIds = "[]", .miEstimates = "[]", .miCovariance = "[]",
+    .miLogLik = NA_real_, .miReferenceLogLik = NA_real_, .miTestDf = 0L))
+  fit <- model$fit
+  if (is.null(reference)) {
+    # The native first-block and omnibus tests use an intercept-only (or zero)
+    # baseline. Evaluate its actual likelihood on the full fit's observations.
+    frame <- stats::model.frame(fit)
+    baseline <- data.frame(y = stats::model.response(frame), w = rep(1, nrow(frame)), off = 0)
+    if (!is.null(fit$weights)) baseline$w <- fit$weights
+    if (!is.null(fit$offset)) baseline$off <- fit$offset
+    referenceFit <- stats::lm(if ("(Intercept)" %in% model$terms) y ~ 1 else y ~ 0,
+                              data = baseline, weights = baseline$w, offset = baseline$off)
+  } else referenceFit <- reference$fit
+  fullLL <- stats::logLik(fit)
+  reducedLL <- stats::logLik(referenceFit)
   index <- match(tested, model$terms)
   covariance <- if (length(index) == 1L) matrix(model$se[index]^2, 1L, 1L) else
     stats::vcov(model$fit)[index, index, drop = FALSE]
   list(.miRole = role, .miHypothesisId = paste(model$id, role, sep = ":"),
+       .miLogLik = as.numeric(fullLL), .miReferenceLogLik = as.numeric(reducedLL),
+       .miTestDf = attr(fullLL, "df") - attr(reducedLL, "df"),
        .miReferenceModelId = id, .miTermIds = as.character(jsonlite::toJSON(tested)),
        .miEstimates = as.character(jsonlite::toJSON(unname(model$beta[index]), digits = I(17))),
        .miCovariance = as.character(jsonlite::toJSON(unname(covariance), digits = I(17))))
@@ -176,6 +179,29 @@ createJaspTable <- function(..., parent = NULL) {
 
 .miDeclarationError <- function(...) {
   stop(errorCondition(paste0(...), class = "jaspMiDeclarationError", call = NULL))
+}
+
+.miDescriptivesDescriptor <- function(annotations) {
+  for (a in annotations) {
+    if (any(!vapply(a[setdiff(names(a), "stat")], is.null, FALSE)))
+      .miDeclarationError("Descriptive columns take a single pooling role.")
+  }
+  roles <- vapply(annotations, `[[`, "", "stat")
+  if (anyDuplicated(roles) || !setequal(roles, c("id", "n", "mean", "sd", "se")))
+    .miDeclarationError("Descriptives requires variable, N, mean, SD and SE columns.")
+  col <- setNames(names(roles), roles)
+  output <- function(id, rule, inputs, columns, note = NULL) {
+    display <- list(labels = list(col[["id"]]), cells = as.list(setNames(names(columns), names(columns))))
+    if (!is.null(note)) display$note <- note
+    list(id = id, rule = rule, keys = col[["id"]], carry = list(variable = col[["id"]]),
+         inputs = inputs, columns = as.list(columns), display = display)
+  }
+  .jaspPoolingDescriptor(
+    output("descriptiveMeans", "sampleMean", list(estimate = col[["mean"]], stdError = col[["se"]], n = col[["n"]]),
+           setNames(c("estimate", "se"), col[c("mean", "se")])),
+    output("descriptiveSD", "rmsPoint", list(estimate = col[["sd"]]), setNames("estimate", col[["sd"]]),
+           "SD is the square root of the average completed-data sample variance."),
+    output("descriptiveN", "commonValue", list(estimate = col[["n"]]), setNames("estimate", col[["n"]])))
 }
 
 # The analysis has already computed a scalar estimate, SE and df per contrast.
@@ -227,8 +253,7 @@ createJaspTable <- function(..., parent = NULL) {
     if (!is.null(a$level) && (!a$stat %in% c("lower", "upper") || !is.numeric(a$level) ||
         length(a$level) != 1L || !is.finite(a$level) || a$level <= 0 || a$level >= 1))
       .miDeclarationError("Invalid confidence level on column ", field, ".")
-    if (!is.null(a$pool) && !(identical(a$stat, "coef") && !is.null(a$id) && identical(a$pool, "mean")) &&
-        !(identical(a$stat, "F") && identical(a$pool, "D2")))
+    if (!is.null(a$pool) && !(identical(a$stat, "coef") && !is.null(a$id) && identical(a$pool, "mean")))
       .miDeclarationError("Unsupported pooling rule on column ", field, ".")
     if ((!is.null(a$ref) || !is.null(a$test)) && a$stat != "F")
       .miDeclarationError("Only an F column accepts a comparison in this mock: ", field, ".")
@@ -250,7 +275,6 @@ createJaspTable <- function(..., parent = NULL) {
   anova <- "anovaRow" %in% stat
   labels <- as.list(unname(columns[names(columns) %in% c("model", "term", "anovaRow")]))
   Fspec <- if ("F" %in% stat) annotations[[col("F")]]
-  likelihood <- identical(Fspec$pool, "D2")
   supported <- if (coefficient) c("model", "term", "coef", "se", "t", "df", "p", "lower", "upper") else
     if (anova) c("model", "anovaRow", "sumSquares", "df", "meanSquares", "F", "p") else
       c("model", "R", "R2", "adjustedR2", "rmse", "F", "df1", "df2", "p")
@@ -268,7 +292,7 @@ createJaspTable <- function(..., parent = NULL) {
       return(setNames(rows, names(m$beta)))
     }
     reference <- if (!anova) .miReference(Fspec$ref, i, displayed, models)
-    joint <- .miJointRow(m, reference, role, likelihood)
+    joint <- .miJointRow(m, reference, role)
     if (!anova) return(list(c(common, joint)))
     lapply(setNames(c("regression", "residual", "total"), c("Regression", "Residual", "Total")), function(key) {
       c(common, list(.miRow = key), if (key == "regression") joint else list(.miRole = "skip"))
@@ -310,16 +334,16 @@ createJaspTable <- function(..., parent = NULL) {
     }
   } else {
     eligible <- Filter(function(row) identical(row$.miRole, role), rows)
-    inputs <- if (likelihood) list(full = ".miLogLik", reduced = ".miReferenceLogLik", testDf = ".miTestDf") else
-      list(termIds = ".miTermIds", estimates = ".miEstimates", covariance = ".miCovariance", completeDf = ".miCompleteDf")
-    joint <- recipe(role, if (likelihood) "likelihoodD2" else "jointZero", inputs,
+    inputs <- list(termIds = ".miTermIds", estimates = ".miEstimates", covariance = ".miCovariance",
+                   completeDf = ".miCompleteDf", full = ".miLogLik", reduced = ".miReferenceLogLik", testDf = ".miTestDf")
+    joint <- recipe(role, "modelComparison", inputs,
                     c(F = "F", df1 = "df1", df2 = "df2", p = "p", method = "method"),
                     bindings(c("F", "df1", "df2", "p")), selected = eligible, by = ".miHypothesisId",
                     carry = list(model = modelCol, modelId = ".miModelId", hypothesisId = ".miHypothesisId",
                                  referenceModelId = ".miReferenceModelId"),
                     identity = c(".miModelId", ".miReferenceModelId"))
     joint$where <- list(field = ".miRole", value = role)
-    if (likelihood) joint$identity <- c(joint$identity, ".miTestDf")
+    joint$identity <- c(joint$identity, ".miTestDf")
     if (anova) {
       df <- col("df")
       joint$display$cells[[df]] <- "df1"

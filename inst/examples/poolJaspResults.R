@@ -1,12 +1,12 @@
 # Pool one completed JASP analysis per imputation. Supply result envelopes, JSON
 # strings, or JSON file paths. The first retained analysis provides the report layout.
 poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure = c("error", "drop"),
-                             diagnostics = FALSE) {
+                             diagnostics = FALSE, model_comparison = c("default", "coefficient", "likelihood")) {
   # 1. Identify the annotated tables and match them across imputations.
   on_failure <- match.arg(on_failure)
   if (!is.logical(diagnostics) || length(diagnostics) != 1L || is.na(diagnostics))
     stop("diagnostics must be TRUE or FALSE.", call. = FALSE)
-  analysis <- .findJaspPoolingTables(results, on_failure, reference)
+  analysis <- .findJaspPoolingTables(results, on_failure, reference, match.arg(model_comparison))
   if (!is.null(conf.level)) .checkJaspConfidenceLevel(conf.level)
 
   # 2. Pool each table and write its statistics into their native rows and columns.
@@ -38,10 +38,11 @@ poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure =
 }
 
 # Numerical interface: one data frame per declared output.
-poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = c("error", "drop")) {
+poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = c("error", "drop"),
+                            model_comparison = c("default", "coefficient", "likelihood")) {
   .checkJaspConfidenceLevel(conf.level)
   on_failure <- match.arg(on_failure)
-  analysis <- .findJaspPoolingTables(results, on_failure, reference)
+  analysis <- .findJaspPoolingTables(results, on_failure, reference, match.arg(model_comparison))
   pooled <- list()
   for (table in analysis$tables) {
     if (!is.null(table$error)) next

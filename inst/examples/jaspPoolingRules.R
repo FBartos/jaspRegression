@@ -167,6 +167,8 @@
     values
   },
   pool = function(rows, df, level, label) {
+    if (any(!is.finite(vapply(rows, `[[`, 0, "full"))) || any(!is.finite(vapply(rows, `[[`, 0, "reduced"))))
+      .jaspUndefined("D2 requires finite full and reference log-likelihoods in every retained imputation.")
     k <- as.integer(rows[[1L]]$testDf)
     lr <- vapply(rows, function(x) {
       delta <- x$full - x$reduced
@@ -180,7 +182,45 @@
   }
 )
 
+# New model-comparison records can be pooled either way without fitting again.
+# Older single-method records continue to use their declared rule by default.
+.jaspPoolingRules$modelComparison <- list(
+  requiredInputs = c(.jaspPoolingRules$jointZero$requiredInputs, .jaspPoolingRules$likelihoodD2$requiredInputs),
+  nullableInputs = c("full", "reduced"), statistics = .jaspPoolingRules$jointZero$statistics,
+  readInputs = function(values, id) {
+    joint <- .readJaspJointOperands(values, id)
+    if (!is.numeric(values$testDf) || values$testDf != length(joint$termIds))
+      .jaspImputationFailure("model", "Likelihood and coefficient restrictions disagree for ", id, ".")
+    c(joint, values[c("full", "reduced", "testDf")])
+  }
+)
+
 # Descriptive summaries ----
+.jaspPoolingRules$sampleMean <- list(
+  requiredInputs = c("estimate", "stdError", "n"), statistics = list(estimate = 0, se = 0),
+  readInputs = function(values, id) {
+    if (!is.numeric(values$estimate) || !is.numeric(values$stdError) || values$stdError < 0 ||
+        !is.numeric(values$n) || values$n < 2 || values$n != trunc(values$n))
+      .jaspImputationFailure("operand", "Invalid descriptive mean, SE or sample size for ", id, ".")
+    values$completeDf <- values$n - 1
+    values
+  },
+  pool = function(rows, df, level, label) {
+    q <- vapply(rows, `[[`, 0, "estimate")
+    se <- vapply(rows, `[[`, 0, "stdError")
+    if (all(se == 0)) {
+      # A variable can be constant within every completed dataset.
+      m <- length(q)
+      betweenSD <- stats::sd(q)
+      totalSE <- betweenSD * sqrt(1 + 1 / m)
+      return(list(estimate = mean(q), se = totalSE, diagnostics = list(
+        within = 0, between = betweenSD^2, total = totalSE^2, dfcom = df,
+        mcse = betweenSD / sqrt(m), mcseRatio = if (betweenSD > 0) 1 / sqrt(m + 1) else 0)))
+    }
+    .poolJaspScalar(q, se, df, NULL)
+  }
+)
+
 # Use the arithmetic mean for point-only summaries, commonValue for quantities
 # such as total df, and the root mean square for a residual standard error.
 .jaspPoolingRules$meanPoint <- list(

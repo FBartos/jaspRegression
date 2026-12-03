@@ -129,7 +129,6 @@
 #'    Defaults to \code{FALSE}.
 #' @param weights, The weights used for weighted least squares regression.
 #' @param miPooling, Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.
-#' @param miLikelihoodRatio, Use fitted and reference log-likelihoods for D2 pooling of nested model comparisons. Defaults to \code{FALSE}.
 RegressionLinear <- function(
           data = NULL,
           version = "1",
@@ -219,8 +218,7 @@ RegressionLinear <- function(
           steppingMethodCriteriaType = "pValue",
           vovkSellke = FALSE,
           weights = list(types = list(), value = ""),
-          miPooling = FALSE,
-          miLikelihoodRatio = FALSE) {
+          miPooling = FALSE) {
 
    options <- mget(names(formals(sys.function())), envir = environment(), inherits = FALSE)
    options[["data"]] <- NULL

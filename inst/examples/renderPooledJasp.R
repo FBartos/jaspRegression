@@ -213,13 +213,14 @@
       tableNotes <- union(tableNotes, display$note)
 
     # Report diagnostics for the quantities actually displayed in this table.
-    if (!wrote || (!diagnostics && job$rule != "rubinScalar")) next
+    scalar <- job$rule %in% c("rubinScalar", "sampleMean")
+    if (!wrote || (!diagnostics && !scalar)) next
     cells <- .jaspPoolingNames(display$cells, "display cells", named = TRUE)
     visible <- cells[names(cells) %in% columns]
     if (!length(visible)) next
     titles <- vapply(fields[match(names(visible), columns)], function(f)
       if (is.null(f$title) || !nzchar(f$title)) f$name else f$title, "")
-    quantity <- switch(job$rule, rubinScalar = titles[1L],
+    quantity <- switch(job$rule, sampleMean =, rubinScalar = titles[1L],
                        jointZero =, likelihoodD2 = if ("F" %in% job$columns[visible]) titles[match("F", job$columns[visible])] else id,
                        paste(titles, collapse = " / "))
     details <- attr(values, "diagnostics", exact = TRUE)
@@ -230,7 +231,7 @@
       if ("termId" %in% names(values) && "name" %in% names(values) && !nzchar(values$name[i]))
         label <- paste(label, values$termId[i], sep = " / ")
       d <- details[[i]]
-      if (job$rule == "rubinScalar" && !is.null(d) && d$mcseRatio > 0.10)
+      if (scalar && !is.null(d) && d$mcseRatio > 0.10)
         precisionWarnings <- c(precisionWarnings, sprintf("%s (%.1f%%)", label, 100 * d$mcseRatio))
       if (diagnostics) {
         method <- .jaspPoolingMethod(job, values, i)
@@ -353,7 +354,7 @@
   methodColumn <- names(job$columns)[job$columns == "method"]
   method <- if (length(methodColumn)) values[[methodColumn[1L]]][row] else switch(job$rule,
     jointZero = if (length(job$rows[[row]]$termIds) == 1L) "Rubin" else "D1",
-    rubinScalar = "Rubin",
+    sampleMean =, rubinScalar = "Rubin",
     fisherR2 = "fisherZ",
     adjustedFisherR2 = "fisherZ",
     job$rule

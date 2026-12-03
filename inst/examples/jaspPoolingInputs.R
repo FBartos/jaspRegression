@@ -324,6 +324,8 @@ validateJaspPoolingDeclarations <- function(reference) {
   for (recipe in descriptor$outputs) {
     if (!is.list(recipe) || anyDuplicated(names(recipe)) ||
         !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
+                                  if (identical(recipe$rule, "coefficientCovariance")) "columnTerm",
+                                  if (identical(recipe$rule, "rubinScalar")) "contrast",
                                   if (version == 3L) "display")))
       stop("Invalid pooling output recipe on table ", tableId, ".")
     id <- .jaspPoolingString(recipe$id, "output ID")
@@ -414,6 +416,17 @@ validateJaspPoolingDeclarations <- function(reference) {
   declaration <- list(version = version, table = table$name, rule = rule, keys = keys, display = recipe[["display"]],
                       identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
                       columns = bindingOrder(columns), where = where)
+  if (rule == "coefficientCovariance")
+    declaration$columnTerm <- .jaspPoolingString(recipe$columnTerm, "covariance column term")
+  if (!is.null(recipe$contrast)) {
+    a <- recipe$contrast
+    if (!is.list(a) || !setequal(names(a), c("family", "adjust", "null")) ||
+        !identical(a$family, id) || length(a$adjust) != 1L ||
+        !a$adjust %in% c("none", "holm", "hommel", "bonferroni") ||
+        !is.numeric(a$null) || length(a$null) != 1L || !is.finite(a$null))
+      stop("Invalid scalar contrast declaration for ", id, ".")
+    declaration$contrast <- a
+  }
   if (!is.null(referenceJob) && !identical(referenceJob$declaration[names(declaration)], declaration))
     stop("Different pooling declarations for ", id, ".")
   fields <- vapply(table[["schema"]][["fields"]], `[[`, "", "name")
@@ -428,9 +441,18 @@ validateJaspPoolingDeclarations <- function(reference) {
   if (!is.null(where))
     rows <- Filter(function(row) identical(.jaspRowValues(row, where$field)[[1L]], where$value), rows)
   rowKeys <- .checkJaspPoolingRows(rows, keys, recipe$expectedKeys, id)
+  if (rule == "coefficientCovariance" && !structureOnly) {
+    modelIds <- vapply(rows, `[[`, "", ".miModelId")
+    termIds <- vapply(rows, `[[`, "", ".miTermId")
+    columnRows <- which(termIds == declaration$columnTerm)
+    columnBeta <- vapply(rows[columnRows], function(row)
+      .jaspPoolingValue(row[[inputs[["rowBeta"]]]], "covariance coefficient estimate"), 0)
+    columnBeta <- columnBeta[match(modelIds, modelIds[columnRows])]
+  }
 
   # Read the inputs on their native scale and apply the selected rule's checks.
-  operands <- lapply(rows, function(row) {
+  operands <- lapply(seq_along(rows), function(i) {
+    row <- rows[[i]]
     if (structureOnly) {
       shape <- list()
       if ("termIds" %in% names(inputs))
@@ -446,6 +468,12 @@ validateJaspPoolingDeclarations <- function(reference) {
     if ("completeDf" %in% kind$requiredInputs && (!is.numeric(values$completeDf) || values$completeDf <= 0))
       .jaspImputationFailure("df", "Complete-data degrees of freedom must be positive for ", id, ".")
     values <- kind$readInputs(values, id)
+    if (!is.null(declaration$contrast)) values$null <- declaration$contrast$null
+    if (rule == "coefficientCovariance") {
+      values$columnBeta <- columnBeta[i]
+      if (is.finite(values$estimate) && !is.finite(values$columnBeta))
+        .jaspImputationFailure("model", "Missing coefficient for covariance column ", declaration$columnTerm, ".")
+    }
     values$identity <- .jaspRowValues(row, identity)
     values
   })

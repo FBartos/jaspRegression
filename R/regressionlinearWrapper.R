@@ -37,7 +37,7 @@
 #'    Defaults to \code{FALSE}.
 #' @param collinearityStatistic, Displays Tolerance and Variance Inflation Factor for each predictor in the model in order to assess multicollinearity.
 #'    Defaults to \code{FALSE}.
-#' @param covarianceMatrix, Displays the covariance matrix of the predictor variables, per model.
+#' @param covarianceMatrix, Displays the covariance matrix of the estimated predictor coefficients, per model.
 #'    Defaults to \code{FALSE}.
 #' @param covarianceRatio, The degree to which a case influences the variance of the regression parameters. Indicated in the table when the covariance ratio is greater than 3 * k/(n-k).
 #'    Defaults to \code{FALSE}.
@@ -129,6 +129,7 @@
 #'    Defaults to \code{FALSE}.
 #' @param weights, The weights used for weighted least squares regression.
 #' @param miPooling, Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.
+#' @param miLikelihoodRatio, Use fitted and reference log-likelihoods for D2 pooling of nested model comparisons. Defaults to \code{FALSE}.
 RegressionLinear <- function(
           data = NULL,
           version = "1",
@@ -218,7 +219,8 @@ RegressionLinear <- function(
           steppingMethodCriteriaType = "pValue",
           vovkSellke = FALSE,
           weights = list(types = list(), value = ""),
-          miPooling = FALSE) {
+          miPooling = FALSE,
+          miLikelihoodRatio = FALSE) {
 
    options <- mget(names(formals(sys.function())), envir = environment(), inherits = FALSE)
    options[["data"]] <- NULL

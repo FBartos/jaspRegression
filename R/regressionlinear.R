@@ -247,7 +247,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   else
     summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]), parent = modelContainer)
 
-  summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC", "miPooling"))
+  summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC", "miPooling", "miLikelihoodRatio"))
   summaryTable$position <- position
   summaryTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -265,7 +265,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (options$rSquaredChange)
     summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3")
   summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
-                             mi = mi("F", ref = "previous"), visible = options$fChange)
+                             mi = mi("F", ref = "previous", pool = if (isTRUE(options$miLikelihoodRatio)) "D2"), visible = options$fChange)
   if (options$rSquaredChange || options$fChange) {
     summaryTable$addColumnInfo(name = "df1",  title = gettext("df1"),                   type = "integer", mi = mi("df1"))
     summaryTable$addColumnInfo(name = "df2",  title = gettext("df2"),                   type = "integer", mi = mi("df2"))
@@ -325,7 +325,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateAnovaTable <- function(modelContainer, model, options, position) {
   anovaTable <- createJaspTable(gettext("ANOVA"), parent = modelContainer)
-  anovaTable$dependOn(c("modelFit", "vovkSellke", "miPooling"))
+  anovaTable$dependOn(c("modelFit", "vovkSellke", "miPooling", "miLikelihoodRatio"))
   anovaTable$position <- position
   anovaTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -334,7 +334,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number", mi = mi("sumSquares"))
   anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer", mi = mi("df"))
   anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number", mi = mi("meanSquares"))
-  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall"))
+  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall", pool = if (isTRUE(options$miLikelihoodRatio)) "D2"))
   anovaTable$addColumnInfo(name = "p",     title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
   if (options[["method"]] == "enter") {
@@ -636,15 +636,19 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateCoefficientsCovarianceMatrixTable <- function(modelContainer, model, options, position) {
-  covMatTable <- createJaspTable(gettext("Coefficients Covariance Matrix"))
-  covMatTable$dependOn("covarianceMatrix")
+  covMatTable <- createJaspTable(gettext("Coefficients Covariance Matrix"), parent = modelContainer)
+  covMatTable$dependOn(c("covarianceMatrix", "miPooling"))
   covMatTable$position <- position
 
-  covMatTable$addColumnInfo(name = "model", title = gettext("Model"), type = "string", combine = TRUE)
-  covMatTable$addColumnInfo(name = "name",  title = "",               type = "string")
+  covMatTable$addColumnInfo(name = "model", title = gettext("Model"), type = "string", combine = TRUE, mi = mi("model"))
+  covMatTable$addColumnInfo(name = "name",  title = "",               type = "string", mi = mi("term"))
 
   if (!is.null(model)) {
-    .linregAddPredictorsAsColumns(covMatTable, model, includeIntercept = FALSE)
+    terms <- .linregGetParameterNames(model)
+    titles <- .linregMakePrettyNames(model)
+    for (j in which(terms != "(Intercept)"))
+      covMatTable$addColumnInfo(name = titles[j], title = titles[j], type = "number",
+                                mi = mi("covariance", id = decodeColNames(terms[j])))
     .linregAddInterceptNotShownFootnote(covMatTable, model, options)
     .linregFillCoefficientsCovarianceMatrixTable(covMatTable, model, options)
   }
@@ -663,7 +667,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     covData <- .linregGetCovarianceMatrix(model[[i]]$fit, rawNames, prettyNames)
     if (nrow(covData) > 0) {
       covData <- cbind(covData, .isNewGroup = c(isNewGroup, rep(F, nrow(covData) - 1)), model = model[[i]]$title)
-      covMatTable$addRows(covData)
+      covMatTable$addRows(covData, miKey = setdiff(names(coef(model[[i]]$fit)), "(Intercept)"))
     }
   }
 }
@@ -1559,11 +1563,12 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     namesInModel <- setdiff(names(coef(fit)), "(Intercept)")
     covmatrix <- matrix(NA_real_, length(namesInModel), length(rawNames), dimnames = list(namesInModel, rawNames))
     covmatrix[namesInModel, namesInModel] <- vcov(fit)[namesInModel, namesInModel]
-    covmatrix[lower.tri(covmatrix)] <- NA
+    # Compare named positions in the common column layout, including in smaller model blocks.
+    covmatrix[outer(match(namesInModel, rawNames), seq_along(rawNames), `>`)] <- NA
 
     if (nrow(covmatrix) > 0L) {
       colnames(covmatrix) <- prettyNames
-      names <- prettyNames[rawNames %in% namesInModel]
+      names <- prettyNames[match(namesInModel, rawNames)]
       data <- cbind(data.frame(name = names), covmatrix)
     }
   }

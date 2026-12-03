@@ -149,7 +149,7 @@ Form
 			CheckBox { name: "modelFit";					label: qsTr("Model fit"); info: qsTr("Separate ANOVA table for each model, i.e., each step in Backward, Forward, and Stepwise regression.") ; checked: true		}
 			CheckBox { name: "descriptives";				label: qsTr("Descriptives")	; info: qsTr("Samples size, sample mean, sample standard deviation, and standard error of the mean.")				}
 			CheckBox { name: "partAndPartialCorrelation";	label: qsTr("Part and partial correlations"); info: qsTr("Semipartial and partial correlations.")	}
-			CheckBox { name: "covarianceMatrix"; label: qsTr("Coefficients covariance matrix"); info: qsTr("Displays the covariance matrix of the predictor variables, per model.") }
+			CheckBox { name: "covarianceMatrix"; label: qsTr("Coefficients covariance matrix"); info: qsTr("Displays the covariance matrix of the estimated predictor coefficients, per model.") }
 			CheckBox { name: "collinearityDiagnostic";		label: qsTr("Collinearity diagnostics")	; info: qsTr("Collinearity statistics, eigenvalues, condition indices, and variance proportions.")	}
 			CheckBox { name: "equationTable";		label: qsTr("Regression equation")	; info: qsTr("Displays regression equations for each model.")	}
 		}
@@ -163,6 +163,7 @@ Form
 			label: qsTr("Multiple-imputation pooling data")
 			info: qsTr("Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets.")
 			enabled: regressionMethod.currentValue === "enter" && !bootstrapping.checked && !optimizerSolution.checked && !optimizerPlot.checked
+			CheckBox { name: "miLikelihoodRatio"; label: qsTr("Use likelihood-ratio pooling (D2) for model comparisons") }
 		}
 
 		Common.OutlierComponent { id: outlierComponentt}

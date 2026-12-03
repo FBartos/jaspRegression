@@ -72,6 +72,8 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
         result <- rule$pool(inputs, inputs[[1L]]$completeDf, conf.level, paste(id, job$keys[i]))
         for (statistic in job$columns) {
           value <- result[[statistic]]
+          # D2 has a chi-square limit when the likelihood ratios agree exactly.
+          if (job$rule == "likelihoodD2" && statistic == "df2" && identical(value, Inf)) next
           if (is.numeric(value) && !is.finite(value) &&
               !(isTRUE(rule$allowMissing) && is.na(value) && !is.nan(value)))
             .jaspUndefined("The pooled ", statistic, " is outside the numerical range.")
@@ -80,6 +82,11 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
       }, jaspPoolingUndefined = identity)
     })
     pooled[[id]] <- .jaspOutputDataFrame(rows, job, rule)
+    family <- job$declaration$contrast
+    if (!is.null(family) && family$adjust != "none") {
+      for (column in names(job$columns)[job$columns == "p"])
+        pooled[[id]][[column]] <- stats::p.adjust(pooled[[id]][[column]], method = family$adjust, n = length(rows))
+    }
     if (keepDiagnostics)
       attr(pooled[[id]], "diagnostics") <- lapply(rows, `[[`, "diagnostics")
   }

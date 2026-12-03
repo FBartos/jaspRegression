@@ -95,11 +95,13 @@ RegressionLinear(
   steppingMethodCriteriaType = "pValue",
   vovkSellke = FALSE,
   weights = list(types = list(), value = ""),
-  miPooling = FALSE
+  miPooling = FALSE,
+  miLikelihoodRatio = FALSE
 )
 }
 \arguments{
 \item{miPooling}{Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.}
+\item{miLikelihoodRatio}{Store fitted and reference model log-likelihoods for D2 pooling of nested model comparisons. Defaults to \code{FALSE}.}
 
 \item{coefficientBootstrap, }{Apply bootstrapped estimation. By default, the number of replications is set to 1000, but this can be changed to the desired number.
 Defaults to \code{FALSE}.}
@@ -116,7 +118,7 @@ Defaults to \code{FALSE}.}
 \item{collinearityStatistic, }{Displays Tolerance and Variance Inflation Factor for each predictor in the model in order to assess multicollinearity.
 Defaults to \code{FALSE}.}
 
-\item{covarianceMatrix, }{Displays the covariance matrix of the predictor variables, per model.
+\item{covarianceMatrix, }{Displays the covariance matrix of the estimated predictor coefficients, per model.
 Defaults to \code{FALSE}.}
 
 \item{covarianceRatio, }{The degree to which a case influences the variance of the regression parameters. Indicated in the table when the covariance ratio is greater than 3 * k/(n-k).

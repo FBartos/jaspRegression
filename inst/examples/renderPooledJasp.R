@@ -220,7 +220,7 @@
     titles <- vapply(fields[match(names(visible), columns)], function(f)
       if (is.null(f$title) || !nzchar(f$title)) f$name else f$title, "")
     quantity <- switch(job$rule, rubinScalar = titles[1L],
-                       jointZero = if ("F" %in% job$columns[visible]) titles[match("F", job$columns[visible])] else id,
+                       jointZero =, likelihoodD2 = if ("F" %in% job$columns[visible]) titles[match("F", job$columns[visible])] else id,
                        paste(titles, collapse = " / "))
     details <- attr(values, "diagnostics", exact = TRUE)
     for (i in seq_along(mainRows)) {
@@ -235,7 +235,8 @@
       if (diagnostics) {
         method <- .jaspPoolingMethod(job, values, i)
         method <- switch(method, meanPoint = "Arithmetic mean", rmsPoint = "Root mean square",
-                         commonValue = "Common value", fisherZ = "Fisher z", method)
+                         commonValue = "Common value", fisherZ = "Fisher z",
+                         coefficientCovariance = "Total covariance", method)
         diagnosticRows[[length(diagnosticRows) + 1L]] <- c(
           list(label = label, quantity = quantity, method = method, m = length(sources)), d)
       }
@@ -303,7 +304,8 @@
   groups <- list("Rubin pooling" = c(within = "Within variance", between = "Between variance",
                   total = "Total variance", dfcom = "Complete-data df", df = "Pooled df", riv = "RIV",
                   lambda = "Lambda", fmi = "FMI", mcse = "MC error", mcseRatio = "MC error / SE"),
-                 "D1 pooling" = c(restrictions = "Restrictions", jointRiv = "Joint RIV", denominatorDf = "Denominator df"))
+                 "D1 pooling" = c(restrictions = "Restrictions", jointRiv = "Joint RIV", denominatorDf = "Denominator df"),
+                 "D2 likelihood" = c(d2Restrictions = "Restrictions", d2Riv = "RIV", d2Df = "Denominator df"))
   used <- unique(unlist(lapply(rows, names), use.names = FALSE))
   for (group in names(groups)) {
     labels <- groups[[group]]
@@ -334,14 +336,15 @@
 
 .jaspPoolingLegend <- list(
   D1 = list(symbol = "\u2020", label = "D1 pooled Wald test"),
-  D2 = list(symbol = "\u2021", label = "D2 pooled test statistics"),
+  D2 = list(symbol = "\u2021", label = "D2 pooled likelihood-ratio statistics"),
   D3 = list(symbol = "\u00a7", label = "D3 pooled likelihood-ratio test"),
   Rubin = list(symbol = "&thinsp;<sup>R</sup>",
                label = "Rubin's rules with Barnard-Rubin degrees of freedom (one-df F tests, when present, use the squared pooled t)"),
   fisherZ = list(symbol = "&thinsp;<sup>z</sup>", label = "Fisher z pooling"),
   meanPoint = list(symbol = "&thinsp;<sup>M</sup>", label = "Arithmetic mean of completed-data values"),
   rmsPoint = list(symbol = "&thinsp;<sup>V</sup>", label = "Root mean square across imputations"),
-  commonValue = list(symbol = "&thinsp;<sup>C</sup>", label = "Common value across all imputations")
+  commonValue = list(symbol = "&thinsp;<sup>C</sup>", label = "Common value across all imputations"),
+  coefficientCovariance = list(symbol = "&thinsp;<sup>Vβ</sup>", label = "Total coefficient covariance under Rubin's rules")
 )
 
 .jaspPoolingMethod <- function(job, values, row) {

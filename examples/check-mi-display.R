@@ -16,7 +16,8 @@ scenarios <- list(
   blocks = list(modelTerms = list(
     list(name = "model0", title = "Weight", components = list("wt")),
     list(name = "model1", title = "Weight and cylinders", components = list("wt", "cyl"))
-  ), factors = ~ cyl, fChange = TRUE, coefficientCi = TRUE, descriptives = TRUE, vovkSellke = TRUE)
+  ), factors = ~ cyl, fChange = TRUE, coefficientCi = TRUE, covarianceMatrix = TRUE,
+     descriptives = TRUE, vovkSellke = TRUE)
 )
 scenarios$noCoefficients <- c(scenarios$blocks, list(coefficientEstimate = FALSE))
 
@@ -141,7 +142,7 @@ compareModuleDisplay <- function(output, chromium, chromeFlags) {
     metadata <- sum(vapply(onTables, function(table) {
       sum(vapply(table$data, function(row) !is.null(row$.miPooling), FALSE))
     }, 0L))
-    stopifnot(identical(metadata, if (scenario == "noCoefficients") 2L else 3L))
+    stopifnot(identical(metadata, if (scenario == "blocks") 4L else 3L))
 
     originalDom <- domTables(runs[1L])
     if (length(originalDom) != length(oldTables))

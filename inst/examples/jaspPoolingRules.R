@@ -9,7 +9,7 @@
 
 # Scalar estimates and confidence intervals (Rubin) ----
 # Use a scalar estimate, its within-imputation SE and the complete-data residual df.
-.poolJaspScalar <- function(q, withinSE, completeDf, conf.level) {
+.poolJaspScalar <- function(q, withinSE, completeDf, conf.level, null = 0) {
   # Center and change units before squaring SEs. Both variance components then
   # retain their precision even for a parameter reported in very small units.
   estimate <- mean(q)
@@ -19,7 +19,7 @@
   if (!is.finite(pooled$t) || pooled$t <= 0 || !is.finite(pooled$df) || pooled$df <= 0)
     .jaspUndefined("Rubin pooling could not produce a positive finite variance and degrees of freedom.")
   se <- sqrt(pooled$t) * scale
-  t <- estimate / se
+  t <- (estimate - null) / se
   result <- list(estimate = estimate, se = se, t = t, df = pooled$df,
                  p = 2 * stats::pt(abs(t), pooled$df, lower.tail = FALSE))
   # Convert back from working units. Form the MCSE/SE ratio before rescaling.
@@ -46,7 +46,9 @@
     values
   },
   pool = function(rows, df, level, label) {
-    .poolJaspScalar(vapply(rows, `[[`, 0, "estimate"), vapply(rows, `[[`, 0, "stdError"), df, level)
+    null <- rows[[1L]]$null
+    .poolJaspScalar(vapply(rows, `[[`, 0, "estimate"), vapply(rows, `[[`, 0, "stdError"), df, level,
+                    if (is.null(null)) 0 else null)
   }
 )
 
@@ -136,6 +138,46 @@
   statistics = list(F = 0, df1 = 0L, df2 = 0, p = 0, method = ""),
   readInputs = .readJaspJointOperands,
   pool = .poolJaspJoint
+)
+
+# Coefficient covariance matrix ----
+.jaspPoolingRules$coefficientCovariance <- list(
+  requiredInputs = c("estimate", "rowBeta"), nullableInputs = "estimate", allowMissing = TRUE,
+  statistics = list(covariance = 0),
+  readInputs = function(values, id) {
+    if (!is.numeric(values$rowBeta)) .jaspImputationFailure("operand", "Missing coefficient estimate for ", id, ".")
+    values
+  },
+  pool = function(rows, df, level, label) {
+    within <- vapply(rows, `[[`, 0, "estimate")
+    if (all(is.na(within))) return(list(covariance = NA_real_))
+    between <- stats::cov(vapply(rows, `[[`, 0, "rowBeta"), vapply(rows, `[[`, 0, "columnBeta"))
+    list(covariance = mean(within) + (1 + 1 / length(rows)) * between)
+  }
+)
+
+# Nested likelihood-ratio tests (D2) ----
+.jaspPoolingRules$likelihoodD2 <- list(
+  requiredInputs = c("full", "reduced", "testDf"),
+  statistics = list(F = 0, df1 = 0L, df2 = 0, p = 0, method = ""),
+  readInputs = function(values, id) {
+    if (!is.numeric(values$full) || !is.numeric(values$reduced) || !is.numeric(values$testDf) ||
+        values$testDf < 1 || values$testDf != trunc(values$testDf))
+      .jaspImputationFailure("operand", "Invalid likelihood comparison for ", id, ".")
+    values
+  },
+  pool = function(rows, df, level, label) {
+    k <- as.integer(rows[[1L]]$testDf)
+    lr <- vapply(rows, function(x) {
+      delta <- x$full - x$reduced
+      if (delta < -64 * .Machine$double.eps * max(1, abs(x$full), abs(x$reduced)))
+        .jaspUndefined("The full model has a lower log-likelihood than its nested reference.")
+      2 * max(0, delta)
+    }, 0)
+    test <- utils::getFromNamespace(".D2", "mitml")(d = lr, k = k)
+    list(F = test$F, df1 = k, df2 = test$v, p = stats::pf(test$F, k, test$v, lower.tail = FALSE),
+         method = "D2", diagnostics = list(d2Restrictions = k, d2Riv = test$r, d2Df = test$v))
+  }
 )
 
 # Descriptive summaries ----

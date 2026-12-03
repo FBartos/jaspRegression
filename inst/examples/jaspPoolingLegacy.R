@@ -38,22 +38,22 @@
     if (!length(ids) || length(ids) != models[id, "coefficientCount"] ||
         anyDuplicated(ids) || anyDuplicated(coefs$termOrder) ||
         !all(is.finite(coefs$estimate) & is.finite(coefs$stdError) & coefs$stdError > 0))
-      stop("Missing, duplicated, or unestimable coefficients for model ", id, ".")
+      .jaspImputationFailure("model", "Missing, duplicated, or unestimable coefficients for model ", id, ".")
     cov <- covariance[covariance$modelId == id, ]
     index <- cbind(match(cov$rowTermId, ids), match(cov$columnTermId, ids))
     if (nrow(cov) != length(ids)^2 || anyNA(index) || anyDuplicated(index, MARGIN = 1L) ||
         !all(is.finite(cov$covariance)))
-      stop("Incomplete or invalid covariance for model ", id, ".")
+      .jaspImputationFailure("operand", "Incomplete or invalid covariance for model ", id, ".")
     within <- matrix(NA_real_, length(ids), length(ids), dimnames = list(ids, ids))
     within[index] <- cov$covariance
     if (any(diag(within) <= 0) || any(abs(sqrt(diag(within)) / coefs$stdError - 1) > sqrt(.Machine$double.eps)))
-      stop("Coefficient variances do not match standard errors for model ", id, ".")
+      .jaspImputationFailure("operand", "Coefficient variances do not match standard errors for model ", id, ".")
     correlation <- .scaleJaspCovariance(within, coefs$stdError)
     if (!isSymmetric(correlation) || inherits(try(chol(correlation), silent = TRUE), "try-error"))
-      stop("Invalid coefficient covariance matrix for model ", id, ".")
+      .jaspImputationFailure("operand", "Invalid coefficient covariance matrix for model ", id, ".")
     expected <- jsonlite::parse_json(models[id, "hypothesisIds"], simplifyVector = TRUE)
     if (!identical(sort(as.character(expected)), sort(tests$hypothesisId[tests$modelId == id])))
-      stop("Missing or unexpected hypothesis identifiers for model ", id, ".")
+      .jaspImputationFailure("rows", "Missing or unexpected hypothesis identifiers for model ", id, ".")
     list(label = models[id, "model"], completeDf = models[id, "completeDf"],
          coefficients = coefs, covariance = within)
   }) |> stats::setNames(models$modelId)

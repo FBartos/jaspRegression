@@ -239,6 +239,60 @@ expect_identical(full$status, "complete")
 expect_identical(reduced$status, "complete")
 expect_error(poolTables(list(full, reduced)), "Imputation 2.*ordered coefficient names")
 
+# The intended structure comes from the explicit reference even when a reduced
+# model occurs first and is the majority. It contributes no data to the pool.
+good <- cholesterol$jaspResults[1:6]
+mixedRuns <- c(list(list(status = "error", results = list(errorMessage = "fit <failed>"))),
+               list(duplicate[[2]]), good)
+kept <- poolTables(mixedRuns, on_failure = "drop")
+audit <- attr(kept, "imputations")
+expect_identical(which(audit$retained), 3:8)
+expect_identical(audit$code[1:2], c("analysis", "rows"))
+expect_false(attr(audit, "reference_used"))
+attr(kept, "imputations") <- NULL
+expect_identical(kept, poolTables(good))
+report <- cholesterol$poolJaspAnalysis(mixedRuns, on_failure = "drop")
+expect_identical(attr(report, "imputations"), audit)
+expect_match(introText(report), "6 of 8 imputations", fixed = TRUE)
+expect_match(introText(report), "fit &lt;failed&gt;", fixed = TRUE)
+expect_identical(report$results$modelContainer, cholesterol$poolJaspAnalysis(good)$results$modelContainer)
+names(mixedRuns) <- paste0("draw", seq_along(mixedRuns))
+reversed <- poolTables(rev(mixedRuns), on_failure = "drop")
+record <- attr(reversed, "imputations")
+expect_setequal(record$id[record$retained], names(mixedRuns)[3:8])
+expect_setequal(record$id[!record$retained], names(mixedRuns)[1:2])
+attr(reversed, "imputations") <- NULL
+expect_equal(reversed, kept, tolerance = 1e-10)
+expect_error(poolTables(setNames(good, rep("same", length(good))), on_failure = "drop"),
+             "Duplicate imputation IDs")
+emptyRun <- good[[1]]
+emptyRun$results <- list()
+missingOutput <- c(list(emptyRun), good)
+expect_error(poolTables(missingOutput, on_failure = "drop"), "No annotated tables")
+audited <- poolTables(missingOutput, on_failure = "drop", reference = good[[1]])
+expect_identical(attr(audited, "imputations")$code[1], "missing_outputs")
+otherAnalysis <- good
+otherAnalysis[[2]]$name <- "Other analysis"
+expect_error(poolTables(otherAnalysis, on_failure = "drop", reference = good[[1]]), "different analyses")
+
+majorityReduced <- c(rep(list(reduced), 7), rep(list(full), 6))
+expect_error(poolTables(majorityReduced, on_failure = "drop"), "full-structure reference")
+verified <- poolTables(majorityReduced, on_failure = "drop", reference = full)
+expect_identical(which(attr(verified, "imputations")$retained), 8:13)
+expect_true(attr(attr(verified, "imputations"), "reference_used"))
+attr(verified, "imputations") <- NULL
+expect_identical(verified, poolTables(rep(list(full), 6)))
+expect_error(poolTables(majorityReduced, on_failure = "drop", reference = reduced),
+             "reference is missing coefficients")
+expect_error(poolTables(list(reduced, full), on_failure = "drop", reference = full), "Retained 1 of 2")
+expect_error(poolTables(rep(list(reduced), 2), on_failure = "drop", reference = full), "Retained 0 of 2")
+expect_error(poolTables(good, on_failure = "drop", reference = list(status = "error")),
+             "Invalid pooling reference")
+
+# Dropping an imputation never repairs a pooled numerical failure.
+expect_error(poolTables(rep(good[1], 2), on_failure = "drop", reference = good[[1]]),
+             "Finite-df D1 is undefined")
+
 # Losing the last model's ANOVA test in every imputation must also be detected.
 lostTests <- lapply(cholesterol$jaspResults, function(run) {
   rows <- run$results$modelContainer$collection$modelContainer_anovaTable$data
@@ -288,6 +342,20 @@ expect_equal(vapply(means$pooledAnalysis$results$descriptives$data, `[[`, 0, "av
 expect_equal(means$pooled[names(means$reference)], means$reference, tolerance = 1e-10,
              ignore_attr = TRUE)
 meanRuns <- lapply(means$runs, jsonlite::fromJSON, simplifyVector = FALSE)
+reference <- meanRuns[[1]]
+reference$results$descriptives$data <- lapply(reference$results$descriptives$data, function(row) {
+  row$average <- NA_real_
+  row$samplingSE <- NA_real_
+  row$.miCompleteDf <- 4
+  row
+})
+verified <- poolTables(meanRuns, on_failure = "drop", reference = reference)
+expect_true(all(attr(verified, "imputations")$retained))
+attr(verified, "imputations") <- NULL
+expect_identical(verified, poolTables(meanRuns))
+differentDf <- meanRuns
+differentDf[[1]]$results$descriptives$data[[1]]$.miCompleteDf <- 5
+expect_error(poolTables(differentDf, on_failure = "drop", reference = reference), "degrees of freedom")
 reordered <- meanRuns
 reordered[[2]]$results$descriptives$data <- rev(reordered[[2]]$results$descriptives$data)
 expect_error(poolTables(reordered), "Imputation 2.*row keys")
@@ -330,6 +398,7 @@ unknownRule <- meanRuns
 descriptor <- unknownRule[[2]]$results$descriptives$data[[1]]$.miPooling
 unknownRule[[2]]$results$descriptives$data[[1]]$.miPooling <- sub("rubinScalar", "averagePValues", descriptor, fixed = TRUE)
 expect_error(poolTables(unknownRule), "Unsupported pooling rule")
+expect_error(poolTables(unknownRule, on_failure = "drop"), "Unsupported pooling rule")
 missingColumn <- meanRuns
 missingColumn[[1]]$results$descriptives$data[[1]]$samplingSE <- NULL
 expect_error(poolTables(missingColumn), "samplingSE")

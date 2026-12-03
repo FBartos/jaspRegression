@@ -27,7 +27,7 @@
 }
 
 # Assemble the native report after each table has been pooled and formatted.
-.assembleJaspReport <- function(template, pooledTables, nImputations) {
+.assembleJaspReport <- function(template, pooledTables, audit, on_failure) {
   rendered <- methods <- character()
 
   retain <- function(nodes, metadata, properties = character()) {
@@ -65,7 +65,7 @@
   result <- template[names(template) %in% c("id", "name", "title", "status", "revision", "results")]
   result[["results"]] <- retained$nodes
   introId <- tail(make.unique(c(names(retained$nodes), "poolingIntroduction")), 1L)
-  intro <- .jaspPoolingIntro(introId, nImputations, methods)
+  intro <- .jaspPoolingIntro(introId, audit, on_failure, methods)
   result[["results"]][[introId]] <- intro
   introMeta <- list(name = introId, title = intro$title, info = "", type = "htmlNode")
   result[["results"]][[".meta"]] <- c(list(introMeta), as.list(retained$meta))
@@ -271,7 +271,7 @@
   gsub(">", "&gt;", text, fixed = TRUE)
 }
 
-.jaspPoolingIntro <- function(id, m, methods) {
+.jaspPoolingIntro <- function(id, audit, on_failure, methods) {
   legendItems <- function(methods, suffix = "") {
     paste0(vapply(.jaspPoolingLegend[methods], function(method) {
       paste0("<li>", method$symbol, " ", method$label, suffix, "</li>")
@@ -279,8 +279,16 @@
   }
   applied <- legendItems(intersect(names(.jaspPoolingLegend), methods))
   unused <- setdiff(c("D1", "D2", "D3"), methods)
+  count <- sum(audit$retained)
+  if (on_failure == "drop") count <- paste(count, "of", nrow(audit))
+  excluded <- audit[!audit$retained, , drop = FALSE]
+  details <- if (nrow(excluded)) paste0(
+    "<p>Excluded imputations</p><ul>",
+    paste0("<li>", excluded$imputation, ": ", .escapeJaspPoolingText(excluded$reason), "</li>", collapse = ""),
+    "</ul>"
+  )
   text <- paste0(
-    "<p>Pooled results based on ", m, " imputations.</p>",
+    "<p>Pooled results based on ", count, " imputations.</p>", details,
     "<p>The following pooling rules were applied</p><ul>", applied, "</ul>",
     if (length(unused)) paste0("<p>Unused joint-test markers</p><ul>", legendItems(unused, " (unused)"), "</ul>"),
     "<p>An em dash marks a numerical result without a pooled value.</p>"

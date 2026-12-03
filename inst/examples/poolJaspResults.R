@@ -1,8 +1,9 @@
 # Pool one completed JASP analysis per imputation. Supply result envelopes, JSON
-# strings, or JSON file paths. The first analysis provides the report layout.
-poolJaspAnalysis <- function(results, conf.level = NULL) {
+# strings, or JSON file paths. The first retained analysis provides the report layout.
+poolJaspAnalysis <- function(results, conf.level = NULL, on_failure = c("error", "drop"), reference = NULL) {
   # 1. Identify the annotated tables and match them across imputations.
-  analysis <- .findJaspPoolingTables(results)
+  on_failure <- match.arg(on_failure)
+  analysis <- .findJaspPoolingTables(results, on_failure, reference)
   conf.level <- .jaspReportConfidenceLevel(analysis$tables, conf.level)
 
   # 2. Pool each table and write its statistics into their native rows and columns.
@@ -14,17 +15,26 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
   }
 
   # 3. Return the tables to their original collections and add the method legend.
-  .assembleJaspReport(analysis$template, pooledTables, length(results))
+  report <- .assembleJaspReport(analysis$template, pooledTables, analysis$audit, on_failure)
+  if (on_failure == "drop") attr(report, "imputations") <- analysis$audit
+  report
 }
 
 # Numerical interface: one data frame per declared output.
-poolJaspResults <- function(results, conf.level = 0.95) {
+poolJaspResults <- function(results, conf.level = 0.95, on_failure = c("error", "drop"), reference = NULL) {
   .checkJaspConfidenceLevel(conf.level)
-  analysis <- .findJaspPoolingTables(results)
+  on_failure <- match.arg(on_failure)
+  analysis <- .findJaspPoolingTables(results, on_failure, reference)
   pooled <- list()
   for (table in analysis$tables) {
     values <- .poolJaspTable(table$outputs, conf.level)
     pooled[names(values)] <- values
+  }
+  if (on_failure == "drop") {
+    attr(pooled, "imputations") <- analysis$audit
+    if (any(!analysis$audit$retained))
+      message("Pooled ", sum(analysis$audit$retained), " of ", nrow(analysis$audit),
+              " imputations. See attr(result, \"imputations\") for the exclusions.")
   }
   pooled
 }

@@ -44,10 +44,39 @@ JASP's RMSE is its residual standard error. Pool the completed fits' residual va
 
 The Standardized column averages each coefficient after JASP standardizes it within its completed dataset. Pooling stops if the set of defined coefficient estimates changes between imputations. Intercepts and factor contrasts stay empty. Continuous interactions follow JASP's standardization of the product term. The SE, test, and interval columns refer to the unstandardized coefficient. Model R and standardized slopes use different pooling transformations, so their absolute values can differ even with a single predictor. [Van Ginkel (2020)](https://doi.org/10.1007/s11336-020-09696-4)
 
-Pooling is strict. A registered model must supply a finite estimate and positive SE for every named coefficient. Across imputations the model IDs and ordered coefficient names must agree, followed by a check of the pooled tables’ columns, ordered row keys and defined estimates. A mismatch identifies the failing imputation and stops the whole pool. Structural blanks shared by every run are allowed.
-
 Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save `jaspResults` with `saveRDS()` and pass the result of `readRDS()` to `poolJaspResults()`.
 The finite-df D1 calculation follows the tested versions of mice and mitml. With very few imputations its denominator df can be degenerate. For example, with three imputations and a two-parameter hypothesis the routine can return df of 4 or an undefined result, depending on the data. The pooler preserves finite positive results for parity with mice and reports an error for an undefined F or denominator df.
+
+## What makes results comparable
+
+The JASP workflow applies one options form to every completed dataset. That fixes the requested analyses, model blocks, contrast choices, scale and output options. The analysis defines the hypothesis and computes its complete-data inputs. The pooler therefore reuses those declarations without storing a second copy of the form or reconstructing a design matrix. The standalone R examples rely on the caller following the same workflow.
+
+| Decision | Justification and boundary |
+|---|---|
+| Check the ordered coefficient names for each model and require finite estimates and positive SEs. | A level can disappear or a coefficient can become aliased in a completed dataset. Magnitudes of valid estimates and SEs are expected to vary. Registered model IDs cover a hidden Coefficients table as well. |
+| Check each annotated table's schema, row order, stable keys and pattern of defined estimates. | The form fixes the requested layout. These checks catch missing, duplicated or permuted contrasts and permit an intentionally empty cell when it is empty throughout. |
+| Require a common estimand and complete-data df for each inferential output in this fixed-model demo. | The workflow assumes the same observations, units, coding, weights and interpretation of the contrast in each completed dataset. A coefficient name alone cannot certify these properties for arbitrary imported fits. An analysis with a data-dependent reference grid must encode stable cell identities or supply an appropriate comparison rule. |
+| Validate the inputs of the selected pooling rule. | Scalar Rubin pooling needs an estimate, its SE and complete-data df. D1 also needs the tested coefficients' covariance. A structurally compatible set of analyses can still give an undefined pooled test, particularly with few imputations. |
+
+These checks establish compatibility for a declared rule. For ordinary fixed-rank linear regression, common residual df also checks consistency of the effective sample size. A future module with data-dependent df, such as a Satterthwaite approximation, needs its own declared treatment of df. The imputation model and its statistical assumptions remain the analyst's responsibility. [Rubin pooling in mice](https://amices.org/mice/reference/pool.html) · [D1 in mice](https://amices.org/mice/reference/D1.html)
+
+## Failed imputations
+
+The default `on_failure = "error"` stops pooling on the first failed check. To exclude entire imputations, select `"drop"` on either entry point. A full-structure reference can be a separate annotated JASP result or a completed run whose full model and table structure you have verified.
+
+```r
+pooled <- poolJaspResults(jaspResults, on_failure = "drop", reference = fullStructureRun)
+attr(pooled, "imputations")  # original index, retained flag, reason code and message
+report <- poolJaspAnalysis(jaspResults, on_failure = "drop", reference = fullStructureRun)
+jaspTools::view(report)
+```
+
+- **With a reference**, preflight compares each run with the intended model, outputs, ordered keys and table layout. A run that lost a factor level can be excluded even if it is the first run or most runs lost that level. A run that reveals a larger model than the reference signals an incomplete reference and stops the operation. The reference supplies structure only. Its estimates, SEs and residual df do not enter a pooled calculation, and passing a run as the reference never counts it a second time.
+- **Without a reference**, preflight can exclude a run that identifies its own failure, such as a JASP fit error, an invalid SE or a missing row required by its own declaration. The remaining completed results must agree. If two individually valid structures disagree, the caller must identify the intended structure. Run order and majority vote cannot establish which fit is correct. Agreement alone cannot detect a term missing from every run.
+- **One retained set applies to the whole report.** At least two runs must survive. Every estimate, variance, df calculation and display uses those same runs and their actual count. The first retained run supplies the display layout. A disagreement in complete-data df among retained fixed-model fits, an unsupported recipe, or an undefined pooled D1 test still stops pooling. The pooler never searches for a subset that makes a pooled test succeed.
+- **Reporting.** The report gives the retained and attempted counts and lists each exclusion. Both entry points attach the preflight record in drop mode. Input positions identify the runs; named inputs also retain their supplied IDs. `attr(attr(pooled, "imputations"), "reference_used")` records whether a reference was supplied. The usual named numerical outputs and the default strict report retain their original format.
+
+Exclusion can change inference. For example, if fits fail preferentially when an imputation yields few observations in a treatment group, retained fits represent a selected set of draws. The pooled estimate and its between-imputation variance can both change. Report the exclusions and investigate their causes when interpreting the pooled result.
 
 ## What a regression maintainer changes
 

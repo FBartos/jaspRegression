@@ -30,7 +30,7 @@
   statistics = list(estimate = 0, se = 0, t = 0, df = 0, p = 0, lower = 0, upper = 0),
   readInputs = function(values, id) {
     if (!is.numeric(values$estimate) || !is.numeric(values$stdError) || values$stdError <= 0)
-      stop("Expected a numeric estimate and positive standard error for ", id, ".")
+      .jaspImputationFailure("operand", "Expected a numeric estimate and positive standard error for ", id, ".")
     values
   },
   pool = function(rows, df, level, label) {
@@ -50,7 +50,7 @@
   }
   number <- function(value) {
     if (!is.numeric(value) || length(value) != 1L || !is.finite(value))
-      stop("Invalid numerical joint-test operand for ", id, ".")
+      .jaspImputationFailure("operand", "Invalid numerical joint-test operand for ", id, ".")
     value
   }
   terms <- .jaspPoolingNames(array(values$termIds, "tested term IDs"), "tested term IDs")
@@ -58,17 +58,17 @@
   q <- vapply(array(values$estimates, "joint estimates"), number, 0)
   u <- array(values$covariance, "joint covariance")
   if (!k || length(q) != k || length(u) != k)
-    stop("Joint estimates and covariance must match the tested terms for ", id, ".")
+    .jaspImputationFailure("operand", "Joint estimates and covariance must match the tested terms for ", id, ".")
   u <- t(vapply(u, function(row) {
     if (!is.list(row) || !is.null(names(row)) || length(row) != k)
-      stop("Incomplete joint covariance matrix for ", id, ".")
+      .jaspImputationFailure("operand", "Incomplete joint covariance matrix for ", id, ".")
     vapply(row, number, 0)
   }, numeric(k)))
   if (any(diag(u) <= 0))
-    stop("Joint covariance must have positive variances for ", id, ".")
+    .jaspImputationFailure("operand", "Joint covariance must have positive variances for ", id, ".")
   correlation <- .scaleJaspCovariance(u, sqrt(diag(u)))
   if (!isSymmetric(correlation) || inherits(try(chol(correlation), silent = TRUE), "try-error"))
-    stop("Joint covariance must be symmetric and positive definite for ", id, ".")
+    .jaspImputationFailure("operand", "Joint covariance must be symmetric and positive definite for ", id, ".")
   list(termIds = terms, estimates = q, covariance = u,
        completeDf = values$completeDf)
 }
@@ -133,7 +133,7 @@
 .jaspPoolingRules$commonValue <- list(
   requiredInputs = "estimate", statistics = list(estimate = 0),
   readInputs = function(values, id) {
-    if (!is.numeric(values$estimate)) stop("Expected a numeric value for ", id, ".")
+    if (!is.numeric(values$estimate)) .jaspImputationFailure("operand", "Expected a numeric value for ", id, ".")
     values
   },
   pool = function(rows, df, level, label) {
@@ -147,7 +147,7 @@
   requiredInputs = "estimate", statistics = list(estimate = 0),
   readInputs = function(values, id) {
     if (!is.numeric(values$estimate) || values$estimate < 0)
-      stop("Expected a nonnegative scale for ", id, ".")
+      .jaspImputationFailure("operand", "Expected a nonnegative scale for ", id, ".")
     values
   },
   pool = function(rows, df, level, label) {
@@ -168,7 +168,7 @@
   statistics = list(R = 0, R2 = 0),
   readInputs = function(values, id) {
     if (!is.numeric(values$R2) || values$R2 < 0 || values$R2 > 1)
-      stop("Expected R-squared between zero and one for ", id, ".")
+      .jaspImputationFailure("operand", "Expected R-squared between zero and one for ", id, ".")
     values
   },
   pool = function(rows, df, level, label) {
@@ -186,7 +186,7 @@
   requiredInputs = "estimate", statistics = list(estimate = 0), allowMissing = TRUE,
   readInputs = function(values, id) {
     if (!is.numeric(values$estimate) || values$estimate > 1)
-      stop("Expected adjusted R-squared at or below one for ", id, ".")
+      .jaspImputationFailure("operand", "Expected adjusted R-squared at or below one for ", id, ".")
     values
   },
   pool = function(rows, df, level, label) {

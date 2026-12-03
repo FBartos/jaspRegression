@@ -293,7 +293,7 @@ validateJaspPoolingDeclarations <- function(reference) {
         !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
                                   if (identical(recipe$rule, "coefficientCovariance")) "columnTerm",
                                   if (identical(recipe$rule, "combinedDesign")) "coordinates",
-                                  if (identical(recipe$rule, "meanPoint")) "missing",
+                                  if (identical(recipe$rule, "meanPoint")) c("missing", "threshold"),
                                   if (identical(recipe$rule, "rubinScalar")) "contrast",
                                   "display")))
       stop("Invalid pooling output recipe on table ", tableId, ".")
@@ -385,6 +385,17 @@ validateJaspPoolingDeclarations <- function(reference) {
   declaration <- list(table = table$name, rule = rule, keys = keys, display = recipe[["display"]],
                       identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
                       columns = bindingOrder(columns), where = where)
+  threshold <- NULL
+  if (!is.null(recipe$threshold)) {
+    bounds <- recipe$threshold
+    if (!is.list(bounds) || !is.null(names(bounds)) || !length(bounds) %in% 1:2 ||
+        !all(vapply(bounds, function(b) is.numeric(b) && length(b) == 1L && is.finite(b), FALSE)))
+      stop("Invalid numeric threshold for ", id, ".")
+    threshold <- unlist(bounds, use.names = FALSE)
+    if (length(threshold) == 2L && threshold[1] > threshold[2]) stop("Invalid threshold interval for ", id, ".")
+    # Match the comparison across runs. Each completed fit supplies its own cutoff.
+    declaration$thresholdSize <- length(threshold)
+  }
   if (!is.null(recipe$missing)) {
     if (!identical(recipe$missing, "cell")) stop("Unknown missing-value policy for ", id, ".")
     declaration$missing <- recipe$missing
@@ -464,7 +475,8 @@ validateJaspPoolingDeclarations <- function(reference) {
 
   declaration["expectedKeys"] <- list(if (!is.null(recipe$expectedKeys)) rowKeys)
   block <- if (!is.null(kind$poolBlock) && !structureOnly && length(rows)) rows[[1L]][unname(inputs)]
-  list(declaration = declaration, keys = rowKeys, rows = operands, block = block, rule = rule, columns = columns,
+  list(declaration = declaration, keys = rowKeys, rows = operands, block = block,
+       threshold = if (!structureOnly) threshold, rule = rule, columns = columns,
        carry = lapply(carry, function(field) {
          if (length(rows)) return(unlist(lapply(rows, function(row) .jaspRowValues(row, field)), use.names = FALSE))
          type <- if (field %in% fields) table$schema$fields[[match(field, fields)]]$type

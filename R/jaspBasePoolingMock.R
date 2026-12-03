@@ -1,6 +1,6 @@
 # Prototype of jaspBase's table API. See examples/mi-pooling.md for the port.
-mi <- function(stat, term = NULL, pool = NULL, test = NULL, ref = NULL, level = NULL, adjusted = NULL) {
-  list(stat = stat, term = term, pool = pool, test = test, ref = ref, level = level, adjusted = adjusted)
+mi <- function(stat, term = NULL, pool = NULL, test = NULL, ref = NULL, level = NULL, adjusted = NULL, threshold = NULL) {
+  list(stat = stat, term = term, pool = pool, test = test, ref = ref, level = level, adjusted = adjusted, threshold = threshold)
 }
 
 miModel <- function(id) structure(id, class = "miModelReference")
@@ -217,12 +217,19 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
     a <- generic[[field]]
     method <- if (is.null(a$pool)) "mean" else a$pool
     if (!is.character(method) || length(method) != 1L || !method %in% c("mean", "rms", "common") ||
-        any(!vapply(a[setdiff(names(a), c("stat", "pool"))], is.null, FALSE)))
+        any(!vapply(a[setdiff(names(a), c("stat", "pool", "threshold"))], is.null, FALSE)))
       .miDeclarationError("gen accepts mean, rms or common on column ", field, ".")
     rule <- switch(method, mean = "meanPoint", rms = "rmsPoint", common = "commonValue")
     display <- list(labels = labels, cells = setNames(list(field), field))
     recipe <- list(id = field, rule = rule, keys = keys, carry = carry,
                    inputs = list(estimate = field), columns = setNames(list("estimate"), field), display = display)
+    if (!is.null(a$threshold)) {
+      bounds <- a$threshold
+      if (method != "mean" || !is.numeric(bounds) || !is.null(dim(bounds)) ||
+          !length(bounds) %in% 1:2 || any(!is.finite(bounds)) || (length(bounds) == 2L && bounds[1] > bounds[2]))
+        .miDeclarationError("A mean threshold requires one finite cutoff or two ordered bounds on ", field, ".")
+      recipe$threshold <- as.list(unname(bounds))
+    }
     recipe$identity <- identity
     recipe$expectedKeys <- expectedKeys
     if (method == "mean") recipe$missing <- missing
@@ -272,7 +279,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   annotations <- annotations[!generic]
   valid <- vapply(annotations, function(a) is.list(a) && is.character(a$stat) &&
                     length(a$stat) == 1L && !is.na(a$stat) &&
-                    all(vapply(a[intersect(names(a), c("pool", "ref", "test", "term", "adjusted"))], is.null, FALSE)), FALSE)
+                    all(vapply(a[intersect(names(a), c("pool", "ref", "test", "term", "adjusted", "threshold"))], is.null, FALSE)), FALSE)
   if (!all(valid)) .miDeclarationError("Invalid scalar contrast column declaration.")
   roles <- vapply(annotations, `[[`, "", "stat")
   required <- c("id", "coef", "se", "df")
@@ -309,7 +316,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   for (field in names(annotations)) {
     a <- annotations[[field]]
     if (!is.list(a) || anyDuplicated(names(a)) ||
-        !all(names(a) %in% c("stat", "term", "pool", "test", "ref", "level", "adjusted")) ||
+        !all(names(a) %in% c("stat", "term", "pool", "test", "ref", "level", "adjusted", "threshold")) ||
         !is.character(a$stat) || length(a$stat) != 1L || is.na(a$stat))
       .miDeclarationError("Invalid pooling role on column ", field, ".")
     if (!is.null(a$term) && (!a$stat %in% c("covariance", "varianceProportion") ||
@@ -320,7 +327,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
     if (!is.null(a$level) && (!a$stat %in% c("lower", "upper") || !is.numeric(a$level) ||
         length(a$level) != 1L || !is.finite(a$level) || a$level <= 0 || a$level >= 1))
       .miDeclarationError("Invalid confidence level on column ", field, ".")
-    if (!is.null(a$pool) && a$stat != "gen")
+    if ((!is.null(a$pool) || !is.null(a$threshold)) && a$stat != "gen")
       .miDeclarationError("Unsupported pooling rule on column ", field, ".")
     if ((!is.null(a$ref) || !is.null(a$test)) && a$stat != "F")
       .miDeclarationError("Only an F column accepts a comparison in this mock: ", field, ".")

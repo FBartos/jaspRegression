@@ -154,6 +154,31 @@ compareModuleDisplay <- function(output, chromium, chromeFlags) {
     cat(scenario, "passed:", length(originalDom), "identical rendered tables and",
         metadata, "schema-hidden pooling bindings\n")
   }
+
+  # Exercise the real percentage formatter and the colspan of a grouped
+  # source header. One of the two fits exceeds the Cook's distance cutoff.
+  source("inst/examples/poolJaspResults.R", local = TRUE)
+  run <- list(status = "complete", results = new[["blocks-on"]])
+  id <- "modelContainer_influenceTable"
+  inputs <- lapply(c(0, 2), function(d) {
+    tab <- run$results$modelContainer$collection[[id]]
+    j <- match("cooksDistance", vapply(tab$schema$fields, `[[`, "", "name"))
+    tab$schema$fields[[j]]$overTitle <- "Influence measures"
+    tab$data[[1L]]$cooksDistance <- d
+    run$results$modelContainer$collection[[id]] <- tab
+    run
+  })
+  pooled <- poolJaspAnalysis(inputs, inputs[[1L]])
+  html <- jaspTools:::makeHtmlFromList(pooled)
+  stopifnot(file.copy(html, file.path(output, "pooled-percent.html"), overwrite = TRUE))
+  domTables("pooled-percent")
+  doc <- xml2::read_html(file.path(output, "pooled-percent-dom.html"))
+  group <- xml2::xml_find_all(doc, "//tr[contains(@class,'over-title')]/th[normalize-space(.)='Influence measures']")
+  stopifnot(length(group) == 1L, as.integer(xml2::xml_attr(group, "colspan")) >= 2L)
+  tab <- xml2::xml_find_first(group[[1L]], "ancestor::table[1]")
+  cells <- xml2::xml_text(xml2::xml_find_all(tab, ".//td[contains(@class,'percentage')]"))
+  stopifnot(any(grepl("^50([.,]0+)?[[:space:]\u2009\u00a0]*%$", trimws(cells))))
+  cat("Pooled threshold rendered as a percentage under the source overtitle.\n")
 }
 
 args <- commandArgs(trailingOnly = TRUE)

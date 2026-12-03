@@ -89,6 +89,8 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
       }, jaspPoolingUndefined = identity)
     })
     pooled[[id]] <- .jaspOutputDataFrame(rows, job, rule)
+    if (length(job$threshold))
+      pooled[[id]] <- .jaspAddThresholdRate(pooled[[id]], imputations)
     family <- job$declaration$contrast
     if (!is.null(family) && family$adjust != "none") {
       for (column in names(job$columns)[job$columns == "p"])
@@ -98,6 +100,27 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
       attr(pooled[[id]], "diagnostics") <- lapply(rows, `[[`, "diagnostics")
   }
   pooled
+}
+
+# Compare before averaging. A missing mean and a defined threshold frequency
+# can coexist when only some of the completed fits supply the diagnostic.
+.jaspAddThresholdRate <- function(values, imputations) {
+  exceeded <- defined <- integer(nrow(values))
+  for (job in imputations) {
+    x <- vapply(job$rows, `[[`, 0, "estimate")
+    bounds <- job$threshold
+    flag <- if (length(bounds) == 1L) x > bounds[1L] else x < bounds[1L] | x > bounds[2L]
+    defined <- defined + !is.na(flag)
+    exceeded <- exceeded + (!is.na(flag) & flag)
+  }
+  source <- imputations[[1L]]$declaration$inputs[["estimate"]]
+  field <- tail(make.unique(c(names(values), paste0(source, "_threshold"))), 1L)
+  rate <- exceeded / defined
+  rate[defined == 0L] <- NA_real_
+  values[[field]] <- rate
+  attr(values, "thresholdColumn") <- field
+  attr(values, "thresholdIncomplete") <- any(defined < length(imputations))
+  values
 }
 
 .jaspOutputDataFrame <- function(rows, job, rule) {

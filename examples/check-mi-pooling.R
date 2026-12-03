@@ -75,6 +75,8 @@ caseOutput <- cholesterol$jasp$modelContainer_influenceTable$cooksDistance
 perFit <- vapply(cholesterol$full$analyses, cooks.distance, numeric(nrow(cholesterol$imp$data)))
 expect_equal(caseOutput$caseN, seq_len(nrow(perFit)))
 expect_equal(caseOutput$cooksDistance, unname(rowMeans(perFit)), tolerance = 1e-10)
+expect_equal(caseOutput$cooksDistance_threshold, unname(rowMeans(perFit > 4/nrow(perFit))))
+expect_equal(caseTable$data[[6L]]$cooksDistance_threshold, 0.20)
 expect_equal(vapply(caseTable$data, `[[`, 0, "cooksDistance"), caseOutput$cooksDistance)
 expect_length(caseTable$data, nrow(perFit))
 expect_false(any(vapply(caseTable$footnotes, function(note) identical(note$symbol, "*"), FALSE)))
@@ -118,8 +120,24 @@ fitDiagnostics <- function(fit) {
         stdResidual = rstandard(fit), leverage = hatvalues(fit), cooksDistance = cooks.distance(fit),
         dffits = dffits(fit), covarianceRatio = covratio(fit), mahalanobis = mahalanobis(x, colMeans(x), cov(x)), dfb)
 }
-expected <- Reduce(`+`, lapply(cholesterol$full$analyses[1:3], fitDiagnostics)) / length(detailRuns)
-expect_setequal(vapply(details$schema$fields, `[[`, "", "name"), c("caseN", colnames(expected)))
+byFit <- lapply(cholesterol$full$analyses[1:3], fitDiagnostics)
+expected <- Reduce(`+`, byFit) / length(detailRuns)
+flags <- lapply(cholesterol$full$analyses[1:3], function(fit) {
+  indicators <- influence.measures(fit)$is.inf
+  colnames(indicators) <- c(paste0("DFBETAS_", names(coef(fit))), "dffits", "covarianceRatio", "cooksDistance", "leverage")
+  indicators[, "cooksDistance"] <- cooks.distance(fit) > 4/nobs(fit)
+  cbind(indicators, stdResidual = abs(rstandard(fit)) > 3)
+})
+frequency <- Reduce(`+`, flags) / length(flags)
+schema <- details$schema$fields
+fieldNames <- vapply(schema, `[[`, "", "name")
+expect_setequal(fieldNames, c("caseN", colnames(expected), paste0(colnames(frequency), "_threshold")))
+for (field in colnames(frequency)) {
+  added <- schema[[match(field, fieldNames) + 1L]]
+  expect_identical(added$name, paste0(field, "_threshold"))
+  expect_identical(added$format, "pc")
+  expect_equal(vapply(details$data, `[[`, 0, added$name), unname(frequency[, field]))
+}
 for (field in colnames(expected))
   expect_equal(vapply(details$data, `[[`, 0, field), unname(expected[, field]), tolerance = 1e-10)
 
@@ -143,11 +161,13 @@ for (ref in edges[1:2]) {
     tabs <- pooled$results$modelContainer$collection
     if (mode == "drop") expect_true(all(attr(pooled, "imputations")$retained))
     row <- tabs$modelContainer_influenceTable$data[[12]]
-    for (field in c("stdResidual", "cooksDistance", "dffits", "covarianceRatio", grep("^DFBETAS_", names(row), value = TRUE))) {
+    dfb <- grep("^DFBETAS_", names(row)[!endsWith(names(row), "_threshold")], value = TRUE)
+    for (field in c("stdResidual", "cooksDistance", "dffits", "covarianceRatio", dfb)) {
       expect_identical(row[[field]], "NA")
       note <- row$.footnotes[[field]][[1L]] + 1L
       expect_match(tabs$modelContainer_influenceTable$footnotes[[note]]$text, "undefined")
     }
+    expect_equal(row$stdResidual_threshold, mean(abs(vapply(caseFits, function(fit) rstandard(fit)[12], 0)) > 3, na.rm = TRUE))
     expect_equal(row$leverage, mean(vapply(caseFits, function(fit) hatvalues(fit)[12], 0)))
     expect_equal(row$predicted, mean(vapply(caseFits, function(fit) fitted(fit)[12], 0)))
     expect_true(is.finite(tabs$modelContainer_influenceTable$data[[1]]$stdResidual))
@@ -599,7 +619,8 @@ for (i in seq_along(scaledRuns)) {
   scaledRuns[[i]] <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
                      modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
-                     residualCasewiseDiagnostic = TRUE, leverage = TRUE, miPooling = TRUE),
+                     residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticCooksDistanceThreshold = 4 / nrow(dat),
+                     leverage = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
@@ -616,7 +637,8 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
   result <- jaspRegression::RegressionLinear(data = mice::complete(cholesterol$imp, i),
     dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
-    residualCasewiseDiagnostic = TRUE, leverage = TRUE, miPooling = TRUE)
+    residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticCooksDistanceThreshold = 4 / nrow(cholesterol$imp$data),
+    leverage = TRUE, miPooling = TRUE)
   result$.__enclos_env__$private$getResults()
 })
 expect_equal(poolTables(rawResults, reference = scaledRuns[[1]]), original, tolerance = 1e-10)
@@ -629,7 +651,7 @@ expect_named(poolTables(means$runs)$descriptives, "pooledMeans")
 
 # The same generic declarations work without regression models or fit metadata.
 # Identical numerical column names in two tables remain independent outputs.
-plainRun <- function(x, capture = TRUE) {
+plainRun <- function(x, capture = TRUE, cutoff = c(-1, 1)) {
   native <- jaspBase:::create_cpp_jaspResults("Generic summaries", NULL)
   parent <- jaspBase:::jaspResultsR$new(native)
   if (capture) parent <- jaspRegression:::miCapture(parent, enabled = TRUE)
@@ -637,7 +659,7 @@ plainRun <- function(x, capture = TRUE) {
     table <- jaspRegression:::createJaspTable(id, parent = parent)
     mi <- jaspRegression:::mi
     table$addColumnInfo(name = "case", type = "string", mi = mi("id"))
-    table$addColumnInfo(name = "score", type = "number", mi = mi("gen"))
+    table$addColumnInfo(name = "score", type = "number", overtitle = "Diagnostics", mi = mi("gen", threshold = cutoff))
     table$addColumnInfo(name = "scale", type = "number", mi = mi("gen", pool = "rms"))
     table$addColumnInfo(name = "N", type = "integer", mi = mi("gen", pool = "common"))
     rows <- data.frame(case = c("a", "b", "c"), score = c(x, -x, NA), scale = c(x, 2*x, NA), N = c(7L, 7L, NA))
@@ -661,12 +683,34 @@ plainReport <- means$poolJaspAnalysis(plain, plain[[1]])$results
 plainValues <- means$poolJaspResults(plain, plain[[1]])
 for (id in c("left", "right")) {
   expect_setequal(names(plainValues[[id]]), c("score", "scale", "N"))
+  fields <- plainReport[[id]]$schema$fields
+  namesInOrder <- vapply(fields, `[[`, "", "name")
+  extra <- fields[[match("score", namesInOrder) + 1L]]
+  expect_identical(extra$name, "score_threshold")
+  expect_identical(extra$overTitle, "Diagnostics")
+  expect_identical(extra$title, "score (|x| > 1)")
+  expect_equal(plainValues[[id]]$score$score_threshold, c(.5, .5, NA_real_))
+  expect_identical(plainReport[[id]]$data[[3L]]$score_threshold, "NA")
   expect_true(is.na(plainValues[[id]]$scale$scale[3]) && is.na(plainValues[[id]]$N$N[3]))
   rows <- plainReport[[id]]$data[1:2]
   expect_equal(vapply(rows, `[[`, 0, "score"), c(2, -2))
   expect_equal(vapply(rows, `[[`, 0, "scale"), c(1, 2) * sqrt(5))
   expect_equal(vapply(rows, `[[`, 0, "N"), c(7, 7))
 }
+partialThreshold <- lapply(plain, jsonlite::parse_json)
+partialThreshold[[1L]]$results$left$data[[1L]]$score <- "NA"
+partTable <- means$poolJaspAnalysis(partialThreshold, plain[[1L]])$results$left
+expect_identical(partTable$data[[1L]]$score, "NA")
+expect_equal(partTable$data[[1L]]$score_threshold, 1)
+expect_true(any(grepl("defined diagnostic", vapply(partTable$footnotes, `[[`, "", "text"))))
+# Each run stays below its own cutoff. Applying the first cutoff to both
+# would incorrectly flag the second run.
+varying <- list(plainRun(1, cutoff = 2), plainRun(3, cutoff = 4))
+varyingTable <- means$poolJaspAnalysis(varying, varying[[1]])$results$left
+expect_equal(varyingTable$data[[1]]$score_threshold, 0)
+expect_match(varyingTable$schema$fields[[3L]]$title, "2\u20134 across fits", fixed = TRUE)
+badBounds <- plainRun(1, cutoff = c(3, 1))
+expect_error(means$validateJaspPoolingDeclarations(badBounds), "ordered bounds")
 disagree <- lapply(plain, jsonlite::parse_json)
 disagree[[2]]$results$left$data[[1]]$N <- 8L
 localFailure <- means$poolJaspAnalysis(disagree, plain[[1]])$results

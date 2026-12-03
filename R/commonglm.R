@@ -814,11 +814,14 @@
       influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number", mi = mi("gen"))
     }
   } else {
-
-
+    influenceRes <- influence.measures(model)
+    # Use the same effective dimensions as stats::influence.measures().
+    p <- ncol(influenceRes$infmat) - 4L
+    n <- sum(influenceRes$infmat[, "hat"] > 0)
     depType <- if (is.numeric(dataset[[options[["dependent"]]]]))  "number" else "string"
     influenceTable$addColumnInfo(name = "caseN", title = "Case Number", type = "integer", mi = mi("id"))
-    influenceTable$addColumnInfo(name = "stdResidual", title = gettext("Std. Residual"),   type = "number", format = "dp:3", mi = mi("gen"))
+    influenceTable$addColumnInfo(name = "stdResidual", title = gettext("Std. Residual"),   type = "number", format = "dp:3",
+                                 mi = mi("gen", threshold = c(-1, 1) * options$residualCasewiseDiagnosticZThreshold))
     influenceTable$addColumnInfo(name = "dependent",   title = options$dependent,          type = depType, mi = if (depType == "number") mi("gen"))
     influenceTable$addColumnInfo(name = "predicted",   title = gettext("Predicted Value"), type = "number", mi = mi("gen"))
     influenceTable$addColumnInfo(name = "residual", title = gettext("Residual"),   type = "number", format = "dp:3", mi = mi("gen"))
@@ -835,25 +838,29 @@
             dfbetasTitle <- gettext("DFBETAS:Intercept")
           else
             dfbetasTitle <- gettextf("DFBETAS:%1s", gsub(":", "*", predictor))
-          influenceTable$addColumnInfo(name = dfbetasName, title = dfbetasTitle, type = "number", mi = mi("gen"))
+          influenceTable$addColumnInfo(name = dfbetasName, title = dfbetasTitle, type = "number", mi = mi("gen", threshold = c(-1, 1)))
         }
       } else {
         colNameList <- c(colNameList, option)
         colTitle    <- tableOptionToColName(option)
-        influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number", mi = mi("gen"))
+        influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number",
+          mi = mi("gen", threshold = switch(option,
+            cooksDistance = options$residualCasewiseDiagnosticCooksDistanceThreshold,
+            dffits = c(-1, 1) * 3 * sqrt(p / (n - p)),
+            covarianceRatio = 1 + c(-1, 1) * 3 * p / (n - p),
+            leverage = 3 * p / n)))
       }
     }
 
     .glmInfluenceTableFill(influenceTable, dataset, options, ready,
-                           model = model,
+                           model = model, influenceRes = influenceRes,
                            influenceMeasures = tableOptionsClicked,
                            colNames = c(colNameList, alwaysPresent))
   }
 }
 
-.glmInfluenceTableFill <- function(influenceTable, dataset, options, ready, model, influenceMeasures, colNames) {
+.glmInfluenceTableFill <- function(influenceTable, dataset, options, ready, model, influenceRes, influenceMeasures, colNames) {
 
-  influenceRes <- influence.measures(model)
   nDFBETAS     <- length(names(model$coefficients))
 
   # When deleting a unit-leverage case loses rank, the full coefficient

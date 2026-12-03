@@ -134,6 +134,7 @@
   tableNotes <- character()
   diagnosticRows <- list()
   precisionWarnings <- character()
+  thresholdFields <- list()
 
   select <- function(where, data = source) {
     if (is.null(where)) return(seq_along(data))
@@ -198,6 +199,26 @@
     if (nrow(values) != length(keys) || !identical(keys, job$keys))
       stop("Could not bind the pooled rows for ", id, ".", call. = FALSE)
     wrote <- writeCells(mainRows, display$cells, values, id)
+    rate <- attr(values, "thresholdColumn", exact = TRUE)
+    sourceName <- if (!is.null(rate)) job$declaration$inputs[["estimate"]]
+    if (!is.null(rate) && sourceName %in% columns) {
+      extra <- fields[[match(sourceName, columns)]]
+      extra$name <- tail(make.unique(c(columns, names(thresholdFields), paste0(sourceName, "_threshold"))), 1L)
+      bounds <- lapply(outputs[[id]], `[[`, "threshold")
+      title <- if (is.null(extra$title) || !nzchar(extra$title)) sourceName else extra$title
+      extra$title <- paste0(title, " (", .jaspThresholdLabel(bounds), ")")
+      extra$type <- "number"
+      extra$format <- "pc"
+      extra$combine <- NULL
+      extra[[".footnotes"]] <- NULL
+      thresholdFields[[extra$name]] <- list(after = sourceName, field = extra)
+      for (i in seq_along(mainRows)) {
+        value <- values[[rate]][i]
+        rows[[mainRows[i]]][[extra$name]] <- if (is.na(value)) "NA" else value
+      }
+      if (isTRUE(attr(values, "thresholdIncomplete")))
+        tableNotes <- union(tableNotes, gettext("Threshold percentages use only imputations with a defined diagnostic. NA indicates that none were defined."))
+    }
 
     related <- display$related
     if (!is.null(related) && (!is.list(related) || !is.null(names(related))))
@@ -298,12 +319,29 @@
                       " retained imputations). More imputations would improve Monte Carlo precision.")
     footnotes[[length(footnotes) + 1L]] <- list(symbol = "<em>Warning:</em>", text = .escapeJaspPoolingText(message))
   }
+  for (extra in thresholdFields) {
+    position <- match(extra$after, vapply(fields, `[[`, "", "name"))
+    fields <- append(fields, list(extra$field), after = position)
+  }
   table[["schema"]][["fields"]] <- fields
   table[["data"]] <- rows
   if (length(footnotes))
     table[["footnotes"]] <- footnotes
   list(table = table, methods = methods,
        diagnostics = if (length(diagnosticRows)) .jaspDiagnosticsTable(table$title, diagnosticRows))
+}
+
+.jaspThresholdLabel <- function(bounds) {
+  boundLabel <- function(x) {
+    limits <- unique(range(x))
+    label <- paste(format(limits, digits = 8, trim = TRUE), collapse = "\u2013")
+    if (length(limits) == 1L) label else gettextf("%s across fits", label)
+  }
+  lower <- vapply(bounds, `[[`, 0, 1L)
+  if (length(bounds[[1L]]) == 1L) return(paste(">", boundLabel(lower)))
+  upper <- vapply(bounds, `[[`, 0, 2L)
+  if (all(lower == -upper)) return(paste("|x| >", boundLabel(upper)))
+  gettextf("outside [%1$s, %2$s]", boundLabel(lower), boundLabel(upper))
 }
 
 .jaspDiagnosticsTable <- function(title, rows) {

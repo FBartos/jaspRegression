@@ -15,7 +15,8 @@ analyse <- function(dat, coefficients = TRUE, ...) {
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi,
                      factors = ~ age, modelTerms = models, coefficientEstimate = coefficients,
                      descriptives = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE, coefficientCi = TRUE, fChange = TRUE,
-                     residualCasewiseDiagnostic = TRUE, leverage = TRUE, miPooling = TRUE, ...),
+                     residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticCooksDistanceThreshold = 4 / nrow(dat),
+                     leverage = TRUE, miPooling = TRUE, ...),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }

@@ -69,8 +69,7 @@
   correlation <- .scaleJaspCovariance(u, sqrt(diag(u)))
   if (!isSymmetric(correlation) || inherits(try(chol(correlation), silent = TRUE), "try-error"))
     stop("Joint covariance must be symmetric and positive definite for ", id, ".")
-  order <- order(terms, method = "radix")
-  list(termIds = terms[order], estimates = q[order], covariance = u[order, order, drop = FALSE],
+  list(termIds = terms, estimates = q, covariance = u,
        completeDf = values$completeDf)
 }
 

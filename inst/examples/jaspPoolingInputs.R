@@ -29,6 +29,8 @@
 }
 
 .checkJaspMatchingOutput <- function(expected, observed, id, i) {
+  if (!identical(observed$models, expected$models))
+    stop("Imputation ", i, " has different model IDs or ordered coefficient names for ", id, ".")
   if (!identical(observed$declaration, expected$declaration))
     stop("Imputation ", i, " declares a different pooling recipe for ", id, ".", call. = FALSE)
   if (!identical(observed$keys, expected$keys))
@@ -36,12 +38,15 @@
   if (expected$declaration$version >= 2L &&
       !identical(observed$carry[names(expected$carry)], expected$carry))
     stop("Imputation ", i, " has different carried values for ", id, ".", call. = FALSE)
+  if (!identical(observed$layout, expected$layout))
+    stop("Imputation ", i, " has different table columns or row order for ", id, ".")
   if (!identical(lapply(observed$rows, .jaspPoolingEstimand), lapply(expected$rows, .jaspPoolingEstimand)))
-    stop("Imputation ", i, " has different estimands, tested terms, or complete-data degrees of freedom for ", id, ".", call. = FALSE)
+    stop("Imputation ", i, " has different defined estimates, estimands, tested terms, or complete-data degrees of freedom for ", id, ".", call. = FALSE)
 }
 
 .jaspPoolingEstimand <- function(row) {
-  list(identity = row$identity, completeDf = row$completeDf, termIds = row$termIds)
+  list(identity = row$identity, completeDf = row$completeDf, termIds = row$termIds,
+       estimateDefined = if (!is.null(row$estimate)) is.finite(row$estimate))
 }
 
 .readJaspImputation <- function(result) {
@@ -62,12 +67,16 @@
   manifests <- Filter(function(table) "jaspPoolingFormat" %in% fields(table), tables)
   descriptors <- list()
   for (table in tables) {
-    markers <- lapply(table[["data"]], `[[`, ".miPooling")
-    markers <- Filter(function(x) !is.null(x) && !identical(x, "") && !identical(x, "."), markers)
-    if (!length(markers)) next
-    if (length(markers) != 1L || ".miPooling" %in% fields(table))
+    markedRows <- Filter(function(row) {
+      marker <- row[[".miPooling"]]
+      !is.null(marker) && !identical(marker, "") && !identical(marker, ".")
+    }, table[["data"]])
+    if (!length(markedRows)) next
+    if (length(markedRows) != 1L || ".miPooling" %in% fields(table))
       stop("Expected one hidden pooling descriptor on ", table$name, ".")
-    descriptors[[length(descriptors) + 1L]] <- list(sourceTable = table$name, descriptor = markers[[1L]])
+    row <- markedRows[[1L]]
+    descriptors[[length(descriptors) + 1L]] <- list(sourceTable = table$name, descriptor = row$.miPooling,
+                                                    models = row$.miModels)
   }
   version <- 3L
   if (length(manifests)) {
@@ -104,6 +113,15 @@
       stop("Unsupported pooling metadata version on table ", tableId, ".")
     if (!is.list(descriptor$outputs) || !length(descriptor$outputs) || !is.null(names(descriptor$outputs)))
       stop("Pooling metadata on table ", tableId, " must declare an array of outputs.")
+    # Compare the physical layout as well as the rows selected by each rule.
+    rowFields <- unique(unlist(lapply(descriptor$outputs, function(recipe)
+      c(recipe$keys, recipe$where$field, recipe$display$labels)), use.names = FALSE))
+    source <- matches[[1L]]
+    layout <- list(columns = lapply(source$schema$fields, function(f) f[c("name", "type")]),
+                   rows = lapply(source$data, function(row) lapply(rowFields, function(field) row[[field]])))
+    models <- descriptors[[i]]$models
+    if (!is.null(models))
+      models <- lapply(jsonlite::parse_json(models), .jaspPoolingNames, label = "model coefficient names")
     for (recipe in descriptor$outputs) {
       if (!is.list(recipe) || anyDuplicated(names(recipe)) ||
           !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
@@ -112,7 +130,9 @@
       id <- .jaspPoolingString(recipe$id, "output ID")
       if (id %in% names(jobs))
         stop("Duplicate pooling output ID ", id, ".")
-      jobs[[id]] <- .readJaspPoolingRecipe(matches[[1L]], recipe, id, version)
+      jobs[[id]] <- .readJaspPoolingRecipe(source, recipe, id, version)
+      jobs[[id]]$layout <- layout
+      jobs[[id]]$models <- models
     }
   }
   jobs
@@ -204,9 +224,7 @@
     stop("Input table ", table$name, " for ", id, " is missing declared columns: ", paste(missing, collapse = ", "), ".")
   if (!is.null(where))
     rows <- Filter(function(row) identical(.jaspRowValues(row, where$field)[[1L]], where$value), rows)
-  # Align rows by their keys, including when imputations use different row orders.
-  matched <- .matchJaspPoolingRows(rows, keys, recipe$expectedKeys, id)
-  rows <- matched$rows
+  rowKeys <- .checkJaspPoolingRows(rows, keys, recipe$expectedKeys, id)
 
   # Read the inputs on their native scale and apply the selected rule's checks.
   operands <- lapply(rows, function(row) {
@@ -224,8 +242,8 @@
   declaration <- list(version = version, table = table$name, rule = rule, keys = keys, display = recipe[["display"]],
                       identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
                       columns = bindingOrder(columns), where = where,
-                      expectedKeys = if (!is.null(recipe$expectedKeys)) matched$keys)
-  list(declaration = declaration, keys = matched$keys, rows = operands, rule = rule, columns = columns,
+                      expectedKeys = if (!is.null(recipe$expectedKeys)) rowKeys)
+  list(declaration = declaration, keys = rowKeys, rows = operands, rule = rule, columns = columns,
        carry = lapply(carry, function(field) {
          if (length(rows)) return(unlist(lapply(rows, function(row) .jaspRowValues(row, field)), use.names = FALSE))
          type <- if (field %in% fields) table$schema$fields[[match(field, fields)]]$type
@@ -237,7 +255,7 @@
   lapply(fields, function(field) .jaspPoolingValue(row[[field]], field))
 }
 
-.matchJaspPoolingRows <- function(rows, keys, expected, id) {
+.checkJaspPoolingRows <- function(rows, keys, expected, id) {
   keyIds <- vapply(rows, function(row) .jaspPoolingKey(.jaspRowValues(row, keys)), "", USE.NAMES = FALSE)
   if (anyDuplicated(keyIds))
     stop("Duplicate row key for ", id, ".")
@@ -251,13 +269,8 @@
     }, "")
     if (anyDuplicated(expected) || !setequal(keyIds, expected))
       stop("Missing or unexpected row keys for ", id, ".")
-  } else {
-    # Sort on the source values so numeric IDs appear in numeric order. The
-    # encoded ID breaks ties in mixed-type columns (for instance 1 and "1").
-    sortKeys <- lapply(keys, function(field) {
-      unlist(lapply(rows, `[[`, field), use.names = FALSE)
-    })
-    expected <- if (length(rows)) keyIds[do.call(order, c(unname(sortKeys), list(keyIds, method = "radix")))] else character()
+    if (!identical(keyIds, unname(expected)))
+      stop("Unexpected row order for ", id, ".")
   }
-  list(keys = expected, rows = rows[match(expected, keyIds)])
+  keyIds
 }

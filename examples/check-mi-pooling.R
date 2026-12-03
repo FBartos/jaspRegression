@@ -131,15 +131,11 @@ interactionFits <- with(ozone$imp, lm(scale(Ozone) ~ scale(Temp) + scale(Wind) +
 interactionTable <- ozone$poolJaspAnalysis(interactionRuns)$results$modelContainer$collection$modelContainer_coeffTable
 checkBeta(interactionTable$data[[4]], interactionFits, "scale(I(Temp * Wind))")
 
-# A missing estimate in one imputation gets a dash, including when that imputation is first.
+# A structurally empty coefficient may stay empty in every run. A change in
+# estimability between runs invalidates the pool, including the report.
 partial <- ozone$jaspResults
-partial[[1]]$results$modelContainer$collection$modelContainer_coeffTable$data[[3]]$standCoeff <- NULL
-partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data <-
-  rev(partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data)
-partialNative <- ozone$poolJaspAnalysis(partial)$results$modelContainer$collection
-expect_identical(partialNative$modelContainer_coeffTable$data[[3]]$standCoeff, "\u2014")
-expect_equal(partialNative$modelContainer_coeffTable$data[[3]]$unstandCoeff,
-             ozoneNative$modelContainer_coeffTable$data[[3]]$unstandCoeff)
+partial[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data[[3]]$standCoeff <- NULL
+expect_error(ozone$poolJaspAnalysis(partial), "Imputation 2.*defined estimates")
 
 # Exercise the Fisher transform at an exact perfect fit and just inside the boundary.
 changeR2 <- function(run, value) {
@@ -187,7 +183,7 @@ for (variant in c("weighted", "noIntercept")) {
   expect_equal(lastSlope(pooled), mean(slopes), tolerance = 1e-10)
 }
 
-# Pool from a disk round trip, match by key after reordering, and reject a lost term.
+# Pool from a disk round trip, and reject reordered, missing or duplicated terms.
 runs <- cholesterol$jaspResults
 path <- tempfile(fileext = ".rds")
 saveRDS(runs, path)
@@ -198,9 +194,50 @@ tables <- runs[[1]]$results$modelContainer$collection
 for (id in names(tables))
   tables[[id]]$data <- rev(tables[[id]]$data)
 runs[[1]]$results$modelContainer$collection <- tables
-expect_equal(poolTables(runs), cholesterol$jasp)
+expect_error(poolTables(runs), "Imputation 1.*order")
+runs <- cholesterol$jaspResults
 runs[[1]]$results$modelContainer$collection$modelContainer_coeffTable$data[[2]] <- NULL
 expect_error(poolTables(runs), "Imputation 1")
+
+duplicate <- cholesterol$jaspResults
+rows <- duplicate[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data
+rows[[3]] <- rows[[2]]
+duplicate[[2]]$results$modelContainer$collection$modelContainer_coeffTable$data <- rows
+expect_error(poolTables(duplicate), "Imputation 2.*Duplicate row key")
+for (field in c("unstandCoeff", "SE")) {
+  broken <- cholesterol$jaspResults
+  broken[[3]]$results$modelContainer$collection$modelContainer_coeffTable$data[[2]][[field]] <- NA_real_
+  expect_error(poolTables(broken), paste0("Imputation 3.*", field))
+}
+
+# Same retained coefficient names but an aliased estimate in the completed fit.
+aliased <- lm(mpg ~ wt + I(2 * wt), data = mtcars)
+expect_error(jaspRegression:::registerMiModel(list(), "singular", aliased), "singular.*estimate.*SE")
+# The fit signature also covers hidden coefficient tables.
+changed <- cholesterol$jaspResults
+for (i in seq_along(changed)) changed[[i]]$results$modelContainer$collection$modelContainer_coeffTable <- NULL
+summaryTable <- changed[[2]]$results$modelContainer$collection$modelContainer_summaryTable
+modelTerms <- jsonlite::parse_json(summaryTable$data[[1]]$.miModels)
+modelTerms[[2L]] <- rev(modelTerms[[2L]])
+summaryTable$data[[1]]$.miModels <- as.character(jsonlite::toJSON(modelTerms, auto_unbox = TRUE))
+changed[[2]]$results$modelContainer$collection$modelContainer_summaryTable <- summaryTable
+expect_error(poolTables(changed), "Imputation 2.*ordered coefficient names")
+
+# Identical options and n, but one completed dataset lost an age level.
+summaryOnly <- function(dat) {
+  runAnalysisSyntax(jaspRegression::RegressionLinear(data = dat, dependent = ~ chl,
+    covariates = ~ bmi, factors = ~ age, modelTerms = cholesterol$models,
+    coefficientEstimate = FALSE, modelFit = FALSE, fChange = TRUE, miPooling = TRUE),
+    view = FALSE, quiet = TRUE)[c("status", "results")]
+}
+dat <- mice::complete(cholesterol$imp, 1)
+full <- summaryOnly(dat)
+dat$age[dat$age == levels(dat$age)[3L]] <- levels(dat$age)[2L]
+dat$age <- droplevels(dat$age)
+reduced <- summaryOnly(dat)
+expect_identical(full$status, "complete")
+expect_identical(reduced$status, "complete")
+expect_error(poolTables(list(full, reduced)), "Imputation 2.*ordered coefficient names")
 
 # Losing the last model's ANOVA test in every imputation must also be detected.
 lostTests <- lapply(cholesterol$jaspResults, function(run) {
@@ -251,6 +288,12 @@ expect_equal(vapply(means$pooledAnalysis$results$descriptives$data, `[[`, 0, "av
 expect_equal(means$pooled[names(means$reference)], means$reference, tolerance = 1e-10,
              ignore_attr = TRUE)
 meanRuns <- lapply(means$runs, jsonlite::fromJSON, simplifyVector = FALSE)
+reordered <- meanRuns
+reordered[[2]]$results$descriptives$data <- rev(reordered[[2]]$results$descriptives$data)
+expect_error(poolTables(reordered), "Imputation 2.*row keys")
+reordered <- meanRuns
+reordered[[2]]$results$descriptives$schema$fields <- rev(reordered[[2]]$results$descriptives$schema$fields)
+expect_error(poolTables(reordered), "Imputation 2.*columns")
 renamed <- lapply(meanRuns, function(run) {
   table <- run$results$descriptives
   # An unannotated lookalike contains an obviously wrong value.
@@ -265,10 +308,10 @@ renamed <- lapply(meanRuns, function(run) {
   for (j in seq_along(table$schema$fields))
     if (table$schema$fields[[j]]$name == "samplingSE")
       table$schema$fields[[j]]$name <- "uncertainty"
-  table$data <- rev(lapply(table$data, function(row) {
+  table$data <- lapply(table$data, function(row) {
     names(row)[names(row) == "samplingSE"] <- "uncertainty"
     row
-  }))
+  })
   run$results$anotherPhysicalName <- table
   run
 })
@@ -313,7 +356,7 @@ tinyUnits <- lapply(meanRuns, function(run) {
 })
 expect_equal(poolTables(tinyUnits)$pooledMeans$df, means$pooled$df, tolerance = 1e-10)
 
-# Use custom column names and a different display order from model registration.
+# Use custom column names and a the registered model order.
 # A first-model comparison skips itself. An external reference has no row.
 comparisonRun <- function(dat, reference, onlyFirst = FALSE) {
   native <- jaspBase:::create_cpp_jaspResults("Model comparisons", NULL)
@@ -328,9 +371,9 @@ comparisonRun <- function(dat, reference, onlyFirst = FALSE) {
   mi <- jaspRegression:::mi
   table$addColumnInfo(name = "block", type = "string", mi = mi("model"))
   table$addColumnInfo(name = "change", type = "number", mi = mi("F", ref = reference))
-  if (!onlyFirst) table$addRows(list(block = "full", change = 1))
-  table$addRows(list(block = "bmi", change = if (onlyFirst) NA_real_ else 1))
   if (showNull) table$addRows(list(block = "null", change = NA_real_))
+  table$addRows(list(block = "bmi", change = if (onlyFirst) NA_real_ else 1))
+  if (!onlyFirst) table$addRows(list(block = "full", change = 1))
   parent[["comparisons"]] <- table
   native$complete()
   native$getResults()

@@ -13,22 +13,22 @@ registerMiModel <- function(parent, id, fit, label = id, weights = NULL, referen
     stop("The mock supports ordinary linear models.")
 
   beta <- stats::coef(fit)
-  covariance <- stats::vcov(fit)
   terms <- decodeColNames(names(beta))
   df <- stats::df.residual(fit)
-  if (anyDuplicated(terms) || !length(beta) || df <= 0 || any(!is.finite(beta)) ||
-      any(!is.finite(covariance)) || any(diag(covariance) <= 0))
-    stop("Pooling requires distinct, estimable coefficients and positive variances and residual df.")
+  if (!length(beta) || anyNA(terms) || any(!nzchar(terms)) || anyDuplicated(terms))
+    stop("Missing or duplicate coefficient names for model ", id, ".")
+  summaryCoefs <- stats::coef(summary(fit))
+  se <- summaryCoefs[, "Std. Error"]
+  if (!identical(names(beta), rownames(summaryCoefs)) || any(!is.finite(beta)) ||
+      any(!is.finite(se)) || any(se <= 0))
+    stop("Model ", id, " requires a finite estimate and positive SE for every named coefficient.")
+  if (!is.finite(df) || df <= 0) stop("Invalid complete-data df for model ", id, ".")
 
   # JASP supplies unit weights to lm() even for an unweighted analysis.
   weighted <- if (is.null(weights)) !is.null(fit$weights) else nzchar(weights)
-  spec <- .miLmSpecification(fit, weights)
-  models[[id]] <- list(id = id, label = label, beta = beta, terms = terms, df = df,
-                       covariance = covariance, se = stats::coef(summary(fit))[, "Std. Error"],
-                       design = stats::model.matrix(fit), referenceOnly = referenceOnly,
-                       fisherR2 = !weighted && attr(stats::terms(fit), "intercept") == 1L,
-                       specification = spec, response = stats::model.response(stats::model.frame(fit)),
-                       weights = fit$weights)
+  models[[id]] <- list(id = id, label = label, beta = beta, terms = terms, df = df, se = se,
+                       fit = fit, referenceOnly = referenceOnly,
+                       fisherR2 = !weighted && "(Intercept)" %in% terms)
   attr(parent, "miModels") <- models
   parent
 }
@@ -70,7 +70,10 @@ createJaspTable <- function(..., parent = NULL) {
         metadata <- if (is.null(miKey)) block[[1L]] else block[[key]]
         if (is.null(metadata)) stop("Unknown pooling row in model ", label, ": ", key)
         rows <- c(rows, metadata)
-        if (first) rows$.miPooling <- plan$descriptor
+        if (first) {
+          rows$.miPooling <- plan$descriptor
+          rows$.miModels <- as.character(jsonlite::toJSON(lapply(private$models, `[[`, "terms")))
+        }
       }
       super$addRows(rows, rowNames)
     }
@@ -82,18 +85,16 @@ createJaspTable <- function(..., parent = NULL) {
   tested <- setdiff(model$terms, "(Intercept)")
   if (!is.null(reference)) {
     id <- reference$id
-    shared <- match(reference$terms, model$terms)
-    if (anyNA(shared) || !identical(as.vector(reference$design), as.vector(model$design[, shared, drop = FALSE])) ||
-        !identical(model$response, reference$response) || !identical(model$weights, reference$weights))
-      stop("A pooled model comparison requires nested fits with the same observations, weights and coding.")
+    if (!all(reference$terms %in% model$terms))
+      stop("The reference model contains coefficients absent from ", model$id, ".")
     tested <- setdiff(model$terms, reference$terms)
   }
   # An entirely empty comparison still has a typed input schema in v3.
   if (!length(tested)) return(list(.miRole = "skip", .miHypothesisId = "", .miReferenceModelId = id,
                                    .miTermIds = "[]", .miEstimates = "[]", .miCovariance = "[]"))
   index <- match(tested, model$terms)
-  covariance <- model$covariance[index, index, drop = FALSE]
-  if (length(index) == 1L) covariance[1, 1] <- model$se[index]^2
+  covariance <- if (length(index) == 1L) matrix(model$se[index]^2, 1L, 1L) else
+    stats::vcov(model$fit)[index, index, drop = FALSE]
   list(.miRole = role, .miHypothesisId = paste(model$id, role, sep = ":"),
        .miReferenceModelId = id, .miTermIds = as.character(jsonlite::toJSON(tested)),
        .miEstimates = as.character(jsonlite::toJSON(unname(model$beta[index]), digits = I(17))),
@@ -131,7 +132,7 @@ createJaspTable <- function(..., parent = NULL) {
 
   blocks <- lapply(seq_along(displayed), function(i) {
     m <- displayed[[i]]
-    common <- list(.miModelId = m$id, .miSpecification = m$specification, .miCompleteDf = m$df)
+    common <- list(.miModelId = m$id, .miCompleteDf = m$df)
     if (coefficient) {
       rows <- lapply(m$terms, function(term) c(common, list(.miTermId = term)))
       return(setNames(rows, names(m$beta)))
@@ -147,7 +148,7 @@ createJaspTable <- function(..., parent = NULL) {
   rows <- unname(do.call(c, unname(blocks)))
   keys <- if (coefficient) c(".miModelId", ".miTermId") else if (anova) c(".miModelId", ".miRow") else ".miModelId"
   recipe <- function(id, rule, inputs, outputs, cells, selected = rows, by = keys,
-                     carry = list(modelId = ".miModelId"), identity = c(".miSpecification", ".miCompleteDf")) {
+                     carry = list(modelId = ".miModelId"), identity = ".miCompleteDf") {
     list(id = id, rule = rule, inputs = inputs, columns = as.list(outputs), keys = by,
          identity = identity, expectedKeys = lapply(selected, function(row) unname(row[by])),
          carry = carry, display = list(labels = labels, cells = as.list(cells)))
@@ -185,7 +186,7 @@ createJaspTable <- function(..., parent = NULL) {
                     bindings(c("F", "df1", "df2", "p")), selected = eligible, by = ".miHypothesisId",
                     carry = list(model = modelCol, modelId = ".miModelId", hypothesisId = ".miHypothesisId",
                                  referenceModelId = ".miReferenceModelId"),
-                    identity = c(".miSpecification", ".miModelId", ".miReferenceModelId"))
+                    identity = c(".miModelId", ".miReferenceModelId"))
     joint$where <- list(field = ".miRole", value = role)
     if (anova) {
       df <- col("df")
@@ -199,7 +200,7 @@ createJaspTable <- function(..., parent = NULL) {
         field <- col(statistic)
         point <- recipe(statistic, "meanPoint", list(estimate = field), setNames("estimate", field),
                         setNames(field, field), carry = list(modelId = ".miModelId", row = ".miRow"),
-                        identity = c(".miSpecification", ".miCompleteDf", df))
+                        identity = c(".miCompleteDf", df))
         point$display$note <- "SS and MS are averages across imputations. The df on the Residual row is the denominator df for the pooled F test."
         recipes[[statistic]] <- point
       }
@@ -226,35 +227,10 @@ createJaspTable <- function(..., parent = NULL) {
       }
     }
   }
-  hidden <- unique(c(".miPooling", unlist(lapply(rows, names), use.names = FALSE)))
+  hidden <- unique(c(".miPooling", ".miModels", unlist(lapply(rows, names), use.names = FALSE)))
   list(blocks = blocks, modelColumn = modelCol, hidden = hidden,
        descriptor = do.call(.jaspPoolingDescriptor, unname(recipes)))
 }
-
-.miLmSpecification <- function(fit, weights) {
-  terms <- stats::terms(fit)
-  classes <- attr(terms, "dataClasses")
-  designTerms <- attr(terms, "factors")
-  if (length(designTerms))
-    dimnames(designTerms) <- lapply(dimnames(designTerms), decodeColNames)
-
-  factorCoding <- lapply(names(fit$xlevels), function(variable) {
-    contrast <- stats::contrasts(fit$model[[variable]])
-    list(variable = decodeColNames(variable), levels = as.list(fit$xlevels[[variable]]),
-         contrast = contrast)
-  })
-
-  as.character(jsonlite::toJSON(list(
-    response = decodeColNames(names(fit$model)[1L]), weights = if (length(weights)) decodeColNames(weights) else "",
-    weightHash = if (!is.null(fit$weights)) digest::digest(as.double(fit$weights), algo = "sha256", serializeVersion = 2L),
-    intercept = attr(terms, "intercept") == 1L,
-    variableClasses = as.list(stats::setNames(classes, decodeColNames(names(classes)))),
-    designTerms = list(variables = as.list(rownames(designTerms)), terms = as.list(colnames(designTerms)),
-                       coding = designTerms),
-    factorCoding = factorCoding
-  ), auto_unbox = TRUE, digits = NA))
-}
-
 
 # Store once in an existing result row, in the schema-hidden .miPooling column.
 .jaspPoolingDescriptor <- function(...) {

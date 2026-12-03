@@ -1,10 +1,12 @@
 # Compatibility for unmarked version 1 linear regression envelopes.
 .readJaspPoolingV1 <- function(tables) {
+  layout <- list()
   readRows <- function(id, strings, numbers = character()) {
     matches <- Filter(function(table) isTRUE(grepl(paste0("(^|_)", id, "$"), table$name)), tables)
     if (length(matches) != 1L || identical(matches[[1L]]$status, "error"))
       stop("No pooling metadata descriptor or complete version 1 pooling tables were found.")
     table <- matches[[1L]]
+    layout[[id]] <<- lapply(table$data, function(row) row[strings])
     types <- stats::setNames(c(rep(list(""), length(strings)), rep(list(0), length(numbers))),
                             c(strings, numbers))
     as.data.frame(lapply(names(types), function(field) {
@@ -71,10 +73,10 @@
         !all(ids %in% model$coefficients$termId) ||
         !isTRUE(tests$df1[i] == length(ids)) || !isTRUE(tests$df2[i] == model$completeDf))
       stop("Invalid coefficient membership or degrees of freedom for hypothesis ", tests$hypothesisId[i], ".")
-    sort(ids)
+    ids
   })
   job <- function(rule, rows, keys, columns, carry) {
-    list(declaration = list(version = 1L), rule = rule, rows = rows, keys = keys,
+    list(declaration = list(version = 1L), layout = layout, rule = rule, rows = rows, keys = keys,
          columns = columns, carry = carry)
   }
   identity <- function(id) as.list(models[id, setdiff(names(models), "model")])

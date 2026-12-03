@@ -74,7 +74,6 @@
 
 .renderJaspPoolingTable <- function(sources, outputs, pooled) {
   table <- sources[[1L]]
-  otherRows <- lapply(sources[-1L], `[[`, "data")
   jobs <- lapply(outputs, `[[`, 1L)
   displays <- lapply(jobs, function(job) job$declaration$display)
 
@@ -96,8 +95,8 @@
   rows <- lapply(source, function(row) c(row[names(row) %in% c(labels, rowFormat)], blank))
   written <- matrix(FALSE, length(rows), length(columns), dimnames = list(NULL, columns))
   cellMethods <- matrix("", length(rows), length(columns), dimnames = list(NULL, columns))
-  populated <- lapply(c(list(source), otherRows), .jaspNumericCellPresence, fields = fields, columns = columns)
-  available <- populated[[1L]]
+  available <- Reduce(`|`, lapply(sources, function(run)
+    .jaspNumericCellPresence(run$data, fields, columns)))
   fractional <- rep(FALSE, length(fields))
   names(fractional) <- columns
   tableNotes <- character()
@@ -109,27 +108,6 @@
     field <- .jaspPoolingString(where$field, "display selector field")
     value <- .jaspPoolingValue(where$value, "display selector value")
     which(vapply(data, function(row) identical(.jaspPoolingValue(row[[field]], field), value), FALSE))
-  }
-
-  observe <- function(candidates, keys, where, optional = FALSE) {
-    if (!length(candidates) || !length(keys)) return(invisible(NULL))
-    rowKeys <- function(data) {
-      if (!optional) return(.jaspDisplayKeys(data, keys))
-      # Labels can identify additional rows that are outside a recipe's selector.
-      vapply(data, function(row) tryCatch(.jaspDisplayKeys(list(row), keys),
-                                         error = function(e) NA_character_), "")
-    }
-    sourceKeys <- rowKeys(source[candidates])
-    for (i in seq_along(otherRows)) {
-      positions <- select(where, otherRows[[i]])
-      otherKeys <- rowKeys(otherRows[[i]][positions])
-      valid <- !is.na(otherKeys) & !duplicated(otherKeys) & !duplicated(otherKeys, fromLast = TRUE)
-      matches <- match(sourceKeys, otherKeys[valid])
-      keep <- !is.na(sourceKeys) & !duplicated(sourceKeys) & !duplicated(sourceKeys, fromLast = TRUE) & !is.na(matches)
-      from <- candidates[keep]
-      to <- positions[valid][matches[keep]]
-      available[from, ] <<- available[from, , drop = FALSE] | populated[[i + 1L]][to, , drop = FALSE]
-    }
   }
 
   writeCells <- function(target, mapping, values, id) {
@@ -170,10 +148,9 @@
     display <- displays[[id]]
     candidates <- select(job$declaration$where)
     keys <- .jaspDisplayKeys(source[candidates], job$declaration$keys)
-    if (nrow(values) != length(keys) || anyDuplicated(keys))
+    if (nrow(values) != length(keys) || !identical(keys, job$keys))
       stop("Could not bind the pooled rows for ", id, ".", call. = FALSE)
-    wrote <- writeCells(candidates[match(job$keys, keys)], display$cells, values, id)
-    observe(candidates, job$declaration$keys, job$declaration$where)
+    wrote <- writeCells(candidates, display$cells, values, id)
 
     related <- display$related
     if (!is.null(related) && (!is.list(related) || !is.null(names(related))))
@@ -192,7 +169,6 @@
         .jaspPoolingKey(as.list(values[i, unname(by), drop = FALSE]))
       }, "")
       wrote <- writeCells(candidates[match(pooledKeys, keys)], binding$cells, values, id) || wrote
-      observe(candidates, names(by), binding$where)
     }
     if (wrote && !is.null(display$note))
       tableNotes <- union(tableNotes, display$note)
@@ -206,7 +182,7 @@
         fields[[i]]$format <- sub("(^|;)dp:0(;|$)", "\\1dp:3\\2", fields[[i]]$format)
     }
   }
-  observe(seq_along(source), labels, NULL, optional = TRUE)
+
   missing <- available & !nzchar(cellMethods)
   missing[, columns %in% labels] <- FALSE
   dashCells <- which(missing, arr.ind = TRUE)

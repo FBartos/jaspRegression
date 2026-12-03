@@ -68,6 +68,29 @@ expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 5L, "df"
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 1L, "F"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "MS"))
 expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable")))
+# Warnings are on the primary table even with companion tables turned off.
+warningsIn <- function(table) Filter(function(n) identical(n$symbol, "<em>Warning:</em>"), table$footnotes)
+warning <- warningsIn(native$modelContainer_coeffTable)
+expect_length(warning, 1L)
+expect_match(warning[[1]]$text, "bmi (14.1%)", fixed = TRUE)
+expect_match(warning[[1]]$text, "20 retained imputations", fixed = TRUE)
+report <- cholesterol$poolJaspAnalysis(cholesterol$jaspResults, cholesterol$poolingReference, diagnostics = TRUE)
+withDiagnostics <- report$results$modelContainer$collection
+expect_identical(withDiagnostics[names(native)], native)
+expect_length(withDiagnostics, 2L * length(native))
+fields <- withDiagnostics$modelContainer_summaryTable_diagnostics$schema$fields
+expect_setequal(unlist(lapply(fields, `[[`, "overTitle")), c("Rubin pooling", "D1 pooling"))
+rows <- withDiagnostics$modelContainer_coeffTable_diagnostics$data
+bmi <- Filter(function(row) row$method == "Rubin" && grepl("bmi$", row$label), rows)
+reference <- subset(mice::pool(cholesterol$full)$pooled, term == "bmi")
+d <- bmi[[2L]]
+expect_equal(unname(unlist(d[c("within","between","total","riv","lambda","fmi","df")])),
+             as.numeric(reference[c("ubar","b","t","riv","lambda","fmi","df")]), tolerance = 1e-10)
+expect_equal(d$mcseRatio, sqrt(reference$b / (reference$m * reference$t)), tolerance = 1e-10)
+d1 <- Filter(function(row) row$method == "D1", withDiagnostics$modelContainer_summaryTable_diagnostics$data)[[1L]]
+expect_equal(d1$jointRiv, unname(mice::D1(cholesterol$full, cholesterol$reduced)$result[1L, 5L]), tolerance = 1e-10)
+repeated <- cholesterol$poolJaspAnalysis(rep(cholesterol$jaspResults[1L], 6L), cholesterol$poolingReference)
+expect_length(warningsIn(repeated$results$modelContainer$collection$modelContainer_coeffTable), 0L)
 containsMi <- function(row) any(startsWith(names(row), ".mi"))
 for (table in native)
   expect_false(any(vapply(table$data, containsMi, FALSE)))

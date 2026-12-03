@@ -22,6 +22,13 @@
   t <- estimate / se
   result <- list(estimate = estimate, se = se, t = t, df = pooled$df,
                  p = 2 * stats::pt(abs(t), pooled$df, lower.tail = FALSE))
+  # Convert back from working units. Form the MCSE/SE ratio before rescaling.
+  result$diagnostics <- list(within = (sqrt(pooled$ubar) * scale)^2,
+                             between = (sqrt(pooled$b) * scale)^2, total = se^2,
+                             riv = pooled$r, lambda = (1 + 1 / pooled$m) * pooled$b / pooled$t,
+                             fmi = pooled$fmi, dfcom = completeDf, df = pooled$df,
+                             mcse = sqrt(pooled$b / pooled$m) * scale,
+                             mcseRatio = sqrt((pooled$b / pooled$m) / pooled$t))
   if (!is.null(conf.level)) {
     margin <- stats::qt((1 - conf.level) / 2, pooled$df, lower.tail = FALSE) * se
     result$lower <- estimate - margin
@@ -91,14 +98,16 @@
     f <- scalar$t^2
     if (!is.finite(f))
       .jaspUndefined("The squared pooled t statistic is outside the numerical range.")
-    return(list(F = f, df1 = k, df2 = scalar$df, p = scalar$p, method = "Rubin"))
+    return(list(F = f, df1 = k, df2 = scalar$df, p = scalar$p, method = "Rubin",
+                diagnostics = scalar$diagnostics))
   }
   # Multiple restrictions: pool the full covariance with the finite-df D1 test.
   q <- do.call(cbind, lapply(rows, `[[`, "estimates"))
   u <- array(unlist(lapply(rows, `[[`, "covariance"), use.names = FALSE), dim = c(k, k, length(rows)))
   d1 <- .poolJaspD1(q, u, completeDf)
   list(F = d1$F, df1 = k, df2 = d1$v,
-       p = stats::pf(d1$F, k, d1$v, lower.tail = FALSE), method = "D1")
+       p = stats::pf(d1$F, k, d1$v, lower.tail = FALSE), method = "D1",
+       diagnostics = list(restrictions = k, jointRiv = d1$r, denominatorDf = d1$v))
 }
 
 .poolJaspD1 <- function(q, u, completeDf) {
@@ -115,7 +124,7 @@
     .jaspUndefined("Finite-df D1 is undefined for ", nrow(q), " tested coefficients with ",
                    ncol(q), " retained imputations (F = ", signif(d1$F, 4),
                    ", denominator df = ", signif(d1$v, 4), ").")
-  list(F = drop(d1$F), v = d1$v)
+  list(F = drop(d1$F), v = d1$v, r = d1$r)
 }
 
 .scaleJaspCovariance <- function(covariance, scale) {

@@ -1,8 +1,11 @@
 # Pool one completed JASP analysis per imputation. Supply result envelopes, JSON
 # strings, or JSON file paths. The first retained analysis provides the report layout.
-poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure = c("error", "drop")) {
+poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure = c("error", "drop"),
+                             diagnostics = FALSE) {
   # 1. Identify the annotated tables and match them across imputations.
   on_failure <- match.arg(on_failure)
+  if (!is.logical(diagnostics) || length(diagnostics) != 1L || is.na(diagnostics))
+    stop("diagnostics must be TRUE or FALSE.", call. = FALSE)
   analysis <- .findJaspPoolingTables(results, on_failure, reference)
   if (!is.null(conf.level)) .checkJaspConfidenceLevel(conf.level)
 
@@ -12,8 +15,8 @@ poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure =
     table <- analysis$tables[[name]]
     if (is.null(table$error)) {
       level <- .jaspReportConfidenceLevel(list(table), conf.level)
-      values <- .poolJaspTable(table$outputs, level)
-      rendered <- tryCatch(.renderJaspPoolingTable(table$sources, table$outputs, values), error = identity)
+      values <- .poolJaspTable(table$outputs, level, keepDiagnostics = TRUE)
+      rendered <- tryCatch(.renderJaspPoolingTable(table$sources, table$outputs, values, diagnostics), error = identity)
       if (!inherits(rendered, "error")) {
         pooledTables[[name]] <- rendered
         next
@@ -57,7 +60,7 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
 }
 
 # Apply the declared rule to each matched row ----
-.poolJaspTable <- function(outputs, conf.level) {
+.poolJaspTable <- function(outputs, conf.level, keepDiagnostics = FALSE) {
   pooled <- list()
   for (id in names(outputs)) {
     imputations <- outputs[[id]]
@@ -77,6 +80,8 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
       }, jaspPoolingUndefined = identity)
     })
     pooled[[id]] <- .jaspOutputDataFrame(rows, job, rule)
+    if (keepDiagnostics)
+      attr(pooled[[id]], "diagnostics") <- lapply(rows, `[[`, "diagnostics")
   }
   pooled
 }

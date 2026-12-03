@@ -67,8 +67,17 @@
         keep[i] <- TRUE
       }
     }
-    retained <- vapply(metadata[keep], `[[`, "", "name")
-    list(nodes = nodes[names(nodes) %in% c(properties, retained)], meta = metadata[keep])
+    entries <- list()
+    for (entry in metadata[keep]) {
+      entries[[length(entries) + 1L]] <- entry
+      companion <- pooledTables[[entry$name]]$diagnostics
+      if (is.null(companion)) next
+      companion$name <- tail(make.unique(c(names(nodes), paste0(entry$name, "_diagnostics"))), 1L)
+      nodes[[companion$name]] <- companion
+      entries[[length(entries) + 1L]] <- list(name = companion$name, title = companion$title, info = "", type = "table")
+    }
+    retained <- vapply(entries, `[[`, "", "name")
+    list(nodes = nodes[names(nodes) %in% c(properties, retained)], meta = entries)
   }
 
   retained <- retain(template[["results"]], template[["results"]][[".meta"]],
@@ -86,7 +95,7 @@
   .stripJaspPoolingFields(result)
 }
 
-.renderJaspPoolingTable <- function(sources, outputs, pooled) {
+.renderJaspPoolingTable <- function(sources, outputs, pooled, diagnostics = FALSE) {
   table <- sources[[1L]]
   jobs <- lapply(outputs, `[[`, 1L)
   displays <- lapply(jobs, function(job) job$declaration$display)
@@ -116,6 +125,8 @@
   fractional <- rep(FALSE, length(fields))
   names(fractional) <- columns
   tableNotes <- character()
+  diagnosticRows <- list()
+  precisionWarnings <- character()
 
   select <- function(where, data = source) {
     if (is.null(where)) return(seq_along(data))
@@ -174,11 +185,11 @@
     job <- jobs[[id]]
     values <- pooled[[id]]
     display <- displays[[id]]
-    candidates <- select(job$declaration$where)
-    keys <- .jaspDisplayKeys(source[candidates], job$declaration$keys)
+    mainRows <- select(job$declaration$where)
+    keys <- .jaspDisplayKeys(source[mainRows], job$declaration$keys)
     if (nrow(values) != length(keys) || !identical(keys, job$keys))
       stop("Could not bind the pooled rows for ", id, ".", call. = FALSE)
-    wrote <- writeCells(candidates, display$cells, values, id)
+    wrote <- writeCells(mainRows, display$cells, values, id)
 
     related <- display$related
     if (!is.null(related) && (!is.list(related) || !is.null(names(related))))
@@ -200,6 +211,35 @@
     }
     if (wrote && !is.null(display$note))
       tableNotes <- union(tableNotes, display$note)
+
+    # Report diagnostics for the quantities actually displayed in this table.
+    if (!wrote || (!diagnostics && job$rule != "rubinScalar")) next
+    cells <- .jaspPoolingNames(display$cells, "display cells", named = TRUE)
+    visible <- cells[names(cells) %in% columns]
+    if (!length(visible)) next
+    titles <- vapply(fields[match(names(visible), columns)], function(f)
+      if (is.null(f$title) || !nzchar(f$title)) f$name else f$title, "")
+    quantity <- switch(job$rule, rubinScalar = titles[1L],
+                       jointZero = if ("F" %in% job$columns[visible]) titles[match("F", job$columns[visible])] else id,
+                       paste(titles, collapse = " / "))
+    details <- attr(values, "diagnostics", exact = TRUE)
+    for (i in seq_along(mainRows)) {
+      if (all(is.na(values[i, unname(visible), drop = FALSE]))) next
+      rowLabels <- unlist(source[[mainRows[i]]][unlist(display$labels)], use.names = FALSE)
+      label <- paste(rowLabels[nzchar(rowLabels)], collapse = " / ")
+      if ("termId" %in% names(values) && "name" %in% names(values) && !nzchar(values$name[i]))
+        label <- paste(label, values$termId[i], sep = " / ")
+      d <- details[[i]]
+      if (job$rule == "rubinScalar" && !is.null(d) && d$mcseRatio > 0.10)
+        precisionWarnings <- c(precisionWarnings, sprintf("%s (%.1f%%)", label, 100 * d$mcseRatio))
+      if (diagnostics) {
+        method <- .jaspPoolingMethod(job, values, i)
+        method <- switch(method, meanPoint = "Arithmetic mean", rmsPoint = "Root mean square",
+                         commonValue = "Common value", fisherZ = "Fisher z", method)
+        diagnosticRows[[length(diagnosticRows) + 1L]] <- c(
+          list(label = label, quantity = quantity, method = method, m = length(sources)), d)
+      }
+    }
   }
 
   # Format pooled numbers and distinguish unavailable values from structural blanks.
@@ -242,11 +282,36 @@
   footnotes <- c(footnotes, lapply(tableNotes, function(note) {
     list(symbol = "<em>Note.</em>", text = .escapeJaspPoolingText(note))
   }))
+  if (length(precisionWarnings)) {
+    message <- paste0("The estimated Monte Carlo error exceeds 10% of the pooled standard error for ",
+                      paste(precisionWarnings, collapse = ", "), " (", length(sources),
+                      " retained imputations). More imputations would improve Monte Carlo precision.")
+    footnotes[[length(footnotes) + 1L]] <- list(symbol = "<em>Warning:</em>", text = .escapeJaspPoolingText(message))
+  }
   table[["schema"]][["fields"]] <- fields
   table[["data"]] <- rows
   if (length(footnotes))
     table[["footnotes"]] <- footnotes
-  list(table = table, methods = methods)
+  list(table = table, methods = methods,
+       diagnostics = if (length(diagnosticRows)) .jaspDiagnosticsTable(table$title, diagnosticRows))
+}
+
+.jaspDiagnosticsTable <- function(title, rows) {
+  field <- function(name, title, type = "string") list(name = name, title = title, type = type)
+  fields <- list(field("label", "Row"), field("quantity", "Quantity"), field("method", "Pooling rule"),
+                 field("m", "Imputations", "integer"))
+  groups <- list("Rubin pooling" = c(within = "Within variance", between = "Between variance",
+                  total = "Total variance", dfcom = "Complete-data df", df = "Pooled df", riv = "RIV",
+                  lambda = "Lambda", fmi = "FMI", mcse = "MC error", mcseRatio = "MC error / SE"),
+                 "D1 pooling" = c(restrictions = "Restrictions", jointRiv = "Joint RIV", denominatorDf = "Denominator df"))
+  used <- unique(unlist(lapply(rows, names), use.names = FALSE))
+  for (group in names(groups)) {
+    labels <- groups[[group]]
+    for (key in intersect(names(labels), used))
+      fields[[length(fields) + 1L]] <- c(field(key, labels[[key]], "number"), overTitle = group, format = "sf:4")
+  }
+  list(title = paste(title, "— Pooling diagnostics"), status = "complete",
+       schema = list(fields = fields), data = rows, casesAcrossColumns = FALSE)
 }
 
 .jaspNumericCellPresence <- function(rows, fields, columns) {

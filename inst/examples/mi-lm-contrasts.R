@@ -3,6 +3,9 @@
 source("inst/examples/poolJaspResults.R", local = TRUE)
 source("R/jaspBasePoolingMock.R", local = TRUE)
 imp <- mice::mice(mice::nhanes2[c("age", "bmi", "chl")], m = 10, seed = 42, printFlag = FALSE)
+# In a module these come from the results container and the shared options form.
+tableId <- "contrasts"
+contrastOptions <- list(marginalMeansPAdjustment = "holm")
 
 contrastRows <- function(dat) {
   fit <- lm(chl ~ bmi * age, data = dat)
@@ -11,7 +14,7 @@ contrastRows <- function(dat) {
   as.data.frame(summary(comparisons, infer = c(TRUE, TRUE), adjust = "none"))
 }
 
-analyse <- function(dat) {
+analyse <- function(dat, options = contrastOptions) {
   native <- jaspBase:::create_cpp_jaspResults("Age contrasts at BMI 25", NULL)
   results <- jaspBase:::jaspResultsR$new(native)
   table <- createJaspTable("Age contrasts at BMI 25", parent = results)
@@ -23,9 +26,9 @@ analyse <- function(dat) {
   table$addColumnInfo(name = "p.value",  type = "pvalue", mi = mi("p"))
   table$addColumnInfo(name = "lower.CL", type = "number", mi = mi("lower", level = 0.95))
   table$addColumnInfo(name = "upper.CL", type = "number", mi = mi("upper"))
-  table$mi(family = "ageAt25", adjust = "holm")
+  table$mi(family = tableId, adjust = options$marginalMeansPAdjustment)
   table$setData(contrastRows(dat))
-  results[["contrasts"]] <- table
+  results[[tableId]] <- table
   native$complete()
   native$getResults()
 }
@@ -36,7 +39,7 @@ reference <- jaspPoolingReference(analyse(referenceData))
 validateJaspPoolingDeclarations(reference)
 datasets <- mice::complete(imp, "all")
 runs <- lapply(datasets, analyse)
-pooled <- poolJaspResults(runs, reference)$ageAt25
+pooled <- poolJaspResults(runs, reference)[[tableId]]
 pooledAnalysis <- poolJaspAnalysis(runs, reference)
 print(pooled, row.names = FALSE)
 
@@ -49,6 +52,6 @@ check <- mice::pool.table(referenceTable[c("term", "estimate", "std.error", "df.
 check <- check[match(pooled$contrast, check$term), ]
 stopifnot(isTRUE(all.equal(pooled$estimate, check$estimate)),
           isTRUE(all.equal(pooled$SE, check$std.error)),
-          isTRUE(all.equal(pooled$p.value, p.adjust(check$p.value, "holm"))),
+          isTRUE(all.equal(pooled$p.value, p.adjust(check$p.value, contrastOptions$marginalMeansPAdjustment))),
           isTRUE(all.equal(pooled$lower.CL, check$conf.low)),
           isTRUE(all.equal(pooled$upper.CL, check$conf.high)))

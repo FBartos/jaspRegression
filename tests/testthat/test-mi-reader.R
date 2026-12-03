@@ -15,7 +15,8 @@ miReaderTable <- function(id, score = 3, df = 10) {
 }
 
 miReaderRun <- function(score = 3) {
-  list(status = "complete", results = list(name = "demo", first = miReaderTable("first", score),
+  entries <- lapply(c("first", "second"), function(id) list(name = id, type = "table"))
+  list(status = "complete", results = list(name = "demo", .meta = entries, first = miReaderTable("first", score),
                                            second = miReaderTable("second", score)))
 }
 
@@ -77,6 +78,29 @@ test_that("every available registry agrees when the intended registry is unavail
     for (policy in c("error", "drop"))
       expect_error(miReader$poolJaspResults(runs, unknown, on_failure = policy), "different known model signatures")
   }
+})
+
+test_that("a malformed schema stays on its table and preserves readable model signatures", {
+  ref <- miReaderRun(3)
+  ref$results$first$data[[1L]]$.miModels <- '{"m":["(Intercept)","x"]}'
+  broken <- miReaderRun(9)
+  broken$results$first$data[[1L]]$.miModels <- ref$results$first$data[[1L]]$.miModels
+  broken$results$first$schema$fields[[1L]]$name <- NULL
+  for (reference in list(ref, broken)) {
+    for (policy in c("error", "drop")) {
+      inputs <- list(broken, ref)
+      out <- miReader$poolJaspResults(inputs, reference, on_failure = policy)
+      expect_named(attr(out, "tableErrors"), "first")
+      expect_match(unname(attr(out, "tableErrors")), "schema field needs a name")
+      expect_equal(out$second$score$score, 6)
+      report <- miReader$poolJaspAnalysis(inputs, reference, on_failure = policy)
+      expect_match(report$results$first$error$errorMessage, "schema field needs a name")
+      expect_length(report$results$first$schema$fields, 0)
+      expect_equal(report$results$second$data[[1L]]$score, 6)
+    }
+  }
+  broken$results$first$data[[1L]]$.miModels <- '{"m":["(Intercept)","z"]}'
+  expect_error(miReader$poolJaspResults(list(ref, broken), ref), "ordered coefficient names")
 })
 
 test_that("excluding a failed run restores tables with healthy retained declarations", {

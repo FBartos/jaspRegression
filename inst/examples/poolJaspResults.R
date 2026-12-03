@@ -23,8 +23,11 @@ poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure =
       }
       table$error <- conditionMessage(rendered)
     }
-    source <- .clearJaspFootnotes(table$sources[[1L]])
+    # The schema itself can be the reason for the table error.
+    source <- table$sources[[1L]]
+    source$schema <- list(fields = list())
     source$data <- list()
+    source$footnotes <- list()
     source$error <- list(errorMessage = paste0("Pooling is unavailable for this table. ",
                                                .escapeJaspPoolingText(table$error)))
     pooledTables[[name]] <- list(table = source, methods = character())

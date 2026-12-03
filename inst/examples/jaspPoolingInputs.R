@@ -300,32 +300,32 @@ validateJaspPoolingDeclarations <- function(reference) {
       .jaspImputationFailure("analysis", "The input table ", tableId, " failed to complete. ", reason)
     }
     row <- source$data[[markedRows[1L]]]
-    fields <- vapply(source$schema$fields, `[[`, "", "name")
-    models <- if (!".miModels" %in% fields) row[[".miModels"]]
-    if (!is.null(models))
-      models <- lapply(jsonlite::parse_json(.decodeJaspMetadataText(models)), .jaspPoolingNames, label = "model coefficient names")
-    group <- list(models = models)
-    referenceError <- target$groups[[tableId]]$error
-    if (!is.null(referenceError)) {
-      group$error <- referenceError
-    } else {
-      parsed <- tryCatch({
-        if (length(markedRows) != 1L || ".miPooling" %in% fields)
-          stop("Expected exactly one hidden pooling descriptor.")
-        source$data <- lapply(source$data, function(row) {
-          hidden <- .jaspMetadataFields(names(row), fields)
-          row[hidden] <- lapply(row[hidden], function(value) {
-            if (is.character(value)) .decodeJaspMetadataText(value) else value
-          })
-          row
+    group <- list()
+    parsed <- tryCatch({
+      fields <- vapply(source$schema$fields, function(field) {
+        name <- if (is.list(field)) field[["name"]]
+        if (is.character(name) && length(name) == 1L) name else NA_character_
+      }, "")
+      # Preserve a readable registry even if another column's declaration fails.
+      models <- if (!".miModels" %in% fields) row[[".miModels"]]
+      if (!is.null(models))
+        group$models <- lapply(jsonlite::parse_json(.decodeJaspMetadataText(models)), .jaspPoolingNames, label = "model coefficient names")
+      referenceError <- target$groups[[tableId]]$error
+      if (!is.null(referenceError)) stop(referenceError, call. = FALSE)
+      if (!length(fields) || anyNA(fields) || any(!nzchar(fields))) stop("Every native schema field needs a name.")
+      if (length(markedRows) != 1L || ".miPooling" %in% fields)
+        stop("Expected exactly one hidden pooling descriptor.")
+      source$data <- lapply(source$data, function(row) {
+        hidden <- .jaspMetadataFields(names(row), fields)
+        row[hidden] <- lapply(row[hidden], function(value) {
+          if (is.character(value)) .decodeJaspMetadataText(value) else value
         })
-        tables[[i]] <- source
-        .readJaspTableDeclarations(source, source$data[[markedRows[1L]]][[".miPooling"]], target$groups[[tableId]]$jobs)
-      }, error = identity)
-      if (inherits(parsed, "error")) {
-        group$error <- conditionMessage(parsed)
-      } else group$plans <- parsed
-    }
+        row
+      })
+      tables[[i]] <- source
+      .readJaspTableDeclarations(source, source$data[[markedRows[1L]]][[".miPooling"]], target$groups[[tableId]]$jobs)
+    }, error = identity)
+    if (inherits(parsed, "error")) group$error <- conditionMessage(parsed) else group$plans <- parsed
     groups[[tableId]] <- group
   }
   if (!length(groups))

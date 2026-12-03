@@ -120,4 +120,30 @@ stopifnot(min(eigen((malformed + diag(3)) / 2, symmetric = TRUE)$values) > 0)
 stopifnot(all(is.na(design(malformed, diag(3))$eigenvalue)),
           all(is.na(design(diag(c(0.9, 1, 1)), diag(3))$eigenvalue)))
 
-cat("Pooling rule checks passed for extreme scales, D1 and D2 failures, and individual design cross-products.\n")
+# The correlation scale explains why a value is missing when that information is available.
+correlationRun <- function(scales, estimates) {
+  recipe <- list(id = "correlation", rule = "correlationPoint", missing = "cell",
+                 keys = list("term"), carry = list(term = "term"), inputs = list(estimate = "r", scale = ".miScale"),
+                 columns = list(r = "estimate", method = "method"),
+                 display = list(labels = list("term"), cells = list(r = "r")))
+  rows <- Map(function(term, r, scale) list(term = term, r = r, .miScale = scale), letters[1:5], estimates, scales)
+  rows[[1L]]$.miPooling <- as.character(jsonlite::toJSON(list(version = 3L, outputs = list(recipe)), auto_unbox = TRUE))
+  table <- list(name = "correlations", title = "Correlations", status = "complete", data = unname(rows),
+                schema = list(fields = list(list(name = "term", type = "string"), list(name = "r", type = "number"))))
+  list(status = "complete", results = list(name = "demo", correlations = table,
+                                           .meta = list(list(name = "correlations", type = "table"))))
+}
+reference <- correlationRun(rep("signed", 5), rep(0.2, 5))
+second <- correlationRun(c("redundant", "ambiguous", "unsupportedFit", "signed", "signed"), c(rep(NA_real_, 4), 0.6))
+report <- poolJaspAnalysis(list(reference, second), reference)$results$correlations
+text <- vapply(report$data[1:4], function(row) {
+  stopifnot(identical(row$r, "NA"), length(row$.footnotes$r) == 1L)
+  report$footnotes[[row$.footnotes$r[[1L]] + 1L]]$text
+}, "")
+stopifnot(grepl("rank unchanged", text[1L], fixed = TRUE),
+          grepl("no common signed contrast", text[2L], fixed = TRUE),
+          grepl("requires an unweighted model", text[3L], fixed = TRUE),
+          identical(text[4L], "This value is undefined in at least one retained imputation."))
+same(report$data[[5L]]$r, tanh(mean(atanh(c(0.2, 0.6)))))
+
+cat("Pooling rule checks passed for extreme scales, D1 and D2 failures, design cross-products, and missing correlations.\n")

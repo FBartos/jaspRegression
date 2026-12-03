@@ -54,6 +54,8 @@ The Standardized column averages each coefficient after JASP standardizes it wit
 Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save both `jaspResults` and `poolingReference` with `saveRDS()` and supply them to the pooler after reopening.
 The finite-df D1 calculation follows the tested versions of mice and mitml. With very few imputations its denominator df can be degenerate. For example, with three imputations and a two-parameter hypothesis the routine can return df of 4 or an undefined result, depending on the data. The pooler preserves finite positive results for parity with mice and returns `NA` for the affected test with a footnote explaining an undefined F or denominator df.
 
+D2 has its own denominator df, which can exceed the residual df of any completed fit. Equal likelihood-ratio statistics across all retained fits give the infinite-df limit. For highly variable likelihood ratios, mitml can return a negative D2 statistic with p = 1. The report preserves this result.
+
 ## What makes results comparable
 
 Apply one analysis and options form to every completed dataset. That fixes the model blocks, contrast choices, scale and output options. The reader compares the analysis name from the envelope or native results when present. For anonymous results, the caller supplies the guarantee that the same analysis and options produced each run. The pooler uses the analysis’s declared hypotheses and complete-data inputs.

@@ -21,10 +21,12 @@
 * Bayesian Linear and Logistic Regression: the g-prior now defaults to g = n (the unit-information prior) instead of g = 3, with a choice between g = n and a supplied value. In Bayesian Linear Regression, the g-prior, hyper-g, hyper-g-Laplace, and hyper-g-n priors now each have their own parameter instead of one shared alpha restricted to (2, 4).
 
 ## Added
+* Linear Regression can capture inputs for multiple-imputation pooling. The [maintainer guide](examples/mi-pooling-maintainers.md) describes the prototype and the nine supported tables.
 * Added a "Descriptives Plots" section to Linear Regression for visualizing predictor–outcome relationships. Continuous predictors on the horizontal axis are shown as scatter plots with regression lines; categorical (or binned continuous) predictors are shown as group-means line plots, with optional "Separate Lines"/"Separate Plots" stratification, configurable scale-predictor grouping (SD or percentile), and error bars (CI or SE).
 * Logistic Regression and Generalized Linear Model (except Firth logistic regression): the Model Summary table now reports the degrees of freedom of the model comparison (the change in model fit, `df`) next to the (Δ)Χ², analogous to df1 in Linear Regression. The existing column is relabelled "Residual df".
 
 ## Fixed
+* Linear Regression now aligns case diagnostics with the fitted cases and estimable coefficients, including zero-weight and unit-leverage cases. Covariance and collinearity tables preserve fitted coefficient order for models without an intercept.
 * Corrected the Logistic Regression assumptions in the help and info text (frequentist and Bayesian). Removed assumptions that do not apply to logistic regression (normality of residuals, homoscedasticity, a linear dependent-variable/predictor relationship) and now state the actual assumptions: binary outcome, independent observations, linearity of the logit in the continuous predictors, and no multicollinearity.
 * Fixed residual export for weighted Bayesian linear regressions using the median-probability model and custom null-model terms.
 * Updated Bayesian regression model-comparison headers to identify whether Bayes factors use the null or best model as their reference.

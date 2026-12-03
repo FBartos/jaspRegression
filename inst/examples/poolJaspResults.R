@@ -79,7 +79,8 @@ poolJaspResults <- function(results, reference, conf.level = NULL, on_failure = 
     rows <- lapply(seq_along(job$rows), function(i) {
       inputs <- lapply(imputations, function(imputation) imputation$rows[[i]])
       tryCatch({
-        if (identical(job$declaration$missing, "cell") && anyNA(vapply(inputs, `[[`, 0, "estimate")))
+        if (identical(job$declaration$missing, "cell") && !isTRUE(rule$checksMissingInputs) &&
+            anyNA(vapply(inputs, `[[`, 0, "estimate")))
           .jaspUndefined("This value is undefined in at least one retained imputation.")
         result <- rule$pool(inputs, inputs[[1L]]$completeDf, conf.level, paste(id, job$keys[i]))
         for (statistic in job$columns) {

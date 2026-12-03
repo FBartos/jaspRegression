@@ -239,8 +239,15 @@ validateJaspPoolingDeclarations <- function(reference) {
     if (!isTRUE(result[["status"]] %in% c("error", "validationError", "fatalError")))
       stop("Expected a completed analysis or a declared JASP error.")
     message <- if (is.list(result[["results"]])) result[["results"]][["errorMessage"]]
+    if (is.character(message) && length(message) == 1L && !is.na(message)) {
+      # The original run keeps the developer trace. The exclusion list needs
+      # the validation or fitting reason in plain text.
+      message <- gsub("<br\\s*/?>", "\n", message, ignore.case = TRUE)
+      message <- sub("(?is)\\n\\s*(?:<[^>]+>\\s*)*Stack trace\\b.*$", "", message, perl = TRUE)
+      message <- trimws(gsub("[[:space:]]+", " ", message))
+    } else message <- ""
     .jaspImputationFailure("analysis", "The JASP analysis did not complete successfully.",
-                           if (is.character(message) && length(message) == 1L) paste("Reason:", message))
+                           if (nzchar(message)) paste0(" Reason: ", message))
   }
 
   root <- result[["results"]]

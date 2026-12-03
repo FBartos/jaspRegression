@@ -32,14 +32,15 @@ registerMiModel <- function(parent, id, fit, label = id, weighted = !is.null(fit
   beta <- stats::coef(fit)
   terms <- jaspBase::decodeColNames(names(beta))
   df <- stats::df.residual(fit)
-  if (!length(beta) || anyNA(terms) || any(!nzchar(terms)) || anyDuplicated(terms))
-    stop("Missing or duplicate coefficient names for model ", id, ".")
+  if (!length(beta) || length(terms) != length(beta) || anyNA(terms) || any(!nzchar(terms)) || anyDuplicated(terms))
+    jaspBase::.quitAnalysis(gettextf("Model %s cannot be pooled. Its coefficients must have distinct, nonempty names.", label))
+  if (length(df) != 1L || !is.finite(df) || df <= 0)
+    jaspBase::.quitAnalysis(gettextf("Model %s cannot be pooled. Its residual degrees of freedom must be positive.", label))
   summaryCoefs <- stats::coef(summary(fit))
   se <- summaryCoefs[, "Std. Error"]
   if (!identical(names(beta), rownames(summaryCoefs)) || any(!is.finite(beta)) ||
       any(!is.finite(se)) || any(se <= 0))
-    stop("Model ", id, " requires a finite estimate and positive SE for every named coefficient.")
-  if (!is.finite(df) || df <= 0) stop("Invalid complete-data df for model ", id, ".")
+    jaspBase::.quitAnalysis(gettextf("Model %s cannot be pooled. Each coefficient needs a finite estimate and a finite, positive SE.", label))
 
   models[[id]] <- list(id = id, label = label, beta = beta, terms = terms, df = df, se = se,
                        fit = fit, referenceOnly = referenceOnly,

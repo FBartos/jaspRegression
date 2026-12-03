@@ -412,7 +412,8 @@
 # The analysis supplies the native interpretation once per term. A positive
 # cell alone cannot distinguish a signed contrast from an unsigned magnitude.
 .jaspPoolingRules$correlationPoint <- list(
-  requiredInputs = c("estimate", "scale"), nullableInputs = "estimate", statistics = list(estimate = 0, method = ""),
+  requiredInputs = c("estimate", "scale"), nullableInputs = "estimate", checksMissingInputs = TRUE,
+  statistics = list(estimate = 0, method = ""),
   readInputs = function(values, id) {
     .jaspPoolingString(values$scale, "correlation row scale")
     values
@@ -426,6 +427,8 @@
     if (length(scales) != 1L || !scales %in% c("signed", "magnitude"))
       .jaspUndefined("The term has no common signed contrast or whole-term magnitude across the retained fits.")
     x <- vapply(rows, `[[`, 0, "estimate")
+    if (anyNA(x))
+      .jaspUndefined("This value is undefined in at least one retained imputation.")
     if (any(abs(x) > 1) || (scales == "magnitude" && any(x < 0)))
       .jaspUndefined("A correlation lies outside the domain of its declared scale.")
     if (scales == "magnitude")

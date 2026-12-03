@@ -189,3 +189,25 @@ test_that("covariance, design and case diagnostics preserve escaped predictor na
   expect_true(field %in% names(out$modelContainer_collinearityTable[[1L]]))
   expect_true(paste0("DFBETAS_", field) %in% names(out$modelContainer_influenceTable))
 })
+
+test_that("nonestimable fits return a JASP validation reason", {
+  register <- jaspRegression:::registerMiModel
+  dat <- transform(mtcars, g = factor(cyl), h = factor(cyl))
+  expect_error(register(list(), "m", lm(mpg ~ wt + g + h, dat), label = "Confounded"),
+               "Confounded.*finite estimate.*positive SE", class = "validationError")
+  expect_error(register(list(), "saturated", lm(y ~ x, data.frame(y = 1:2, x = 1:2))),
+               "residual degrees of freedom", class = "validationError")
+  expect_error(register(list(), "constant", lm(y ~ 1, data.frame(y = rep(0, 4)))),
+               "positive SE", class = "validationError")
+
+  blocks <- list(list(name = "model0", title = "Confounded", components = list("wt", "g", "h")))
+  run <- function(capture) {
+    jaspTools::runAnalysisSyntax(jaspRegression::RegressionLinear(data = dat, dependent = ~ mpg,
+      covariates = ~ wt, factors = ~ g + h, modelTerms = blocks, miPooling = capture), view = FALSE, quiet = TRUE)
+  }
+  expect_identical(run(FALSE)$status, "complete")
+  failed <- run(TRUE)
+  expect_identical(failed$status, "validationError")
+  expect_match(failed$results$errorMessage, "finite estimate.*positive SE")
+  expect_false(grepl("Stack trace|terminated unexpectedly", failed$results$errorMessage))
+})

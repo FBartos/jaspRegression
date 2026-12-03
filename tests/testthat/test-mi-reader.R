@@ -31,6 +31,10 @@ test_that("only participating outputs can exclude an imputation", {
   dropped <- miReader$poolJaspResults(list(ref, other, ref), ref, on_failure = "drop")
   expect_identical(attr(dropped, "imputations")$retained, c(TRUE, FALSE, TRUE))
   expect_match(attr(dropped, "imputations")$reason[2], "Fit failed")
+  fatal <- list(status = "fatalError", results = list(errorMessage = "Singular fit.<br><b>Stack trace</b><br>internal()"))
+  dropped <- miReader$poolJaspResults(list(ref, fatal, ref), ref, on_failure = "drop")
+  expect_identical(attr(dropped, "imputations")$reason[2],
+                   "The JASP analysis did not complete successfully. Reason: Singular fit.")
 })
 
 test_that("the stored analysis identity and the value of numeric keys survive JSON transport", {

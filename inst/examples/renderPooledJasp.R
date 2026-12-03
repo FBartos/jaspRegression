@@ -503,7 +503,7 @@
   text <- paste0(
     "<p>Pooled results based on ", count, " imputations.</p>", details,
     if (length(applied)) paste0("<p>Pooling rules</p><ul>", paste0(applied, collapse = ""), "</ul>"),
-    "<p>An em dash marks a numerical result without a pooled value.</p>"
+    "<p>This report includes tables with pooling annotations. An em dash marks a numerical result without a pooled value.</p>"
   )
   # The native htmlNode view uses this title to suppress its toolbar.
   list(name = id, title = "hide me", rawtext = text, text = text, class = "", maxWidth = "15cm", elementType = "")

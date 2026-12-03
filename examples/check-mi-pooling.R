@@ -67,7 +67,7 @@ expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "F")
 expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 5L, "df"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 1L, "F"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "MS"))
-expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable", "coeffCovMatrixTable", "descriptivesTable")))
+expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable", "coeffCovMatrixTable", "descriptivesTable", "collinearityTable")))
 
 # Reconstruct Rubin's total covariance independently, including off-diagonals.
 checkCovariance <- function(pooled, fits, modelId) {
@@ -86,6 +86,49 @@ checkCovariance <- function(pooled, fits, modelId) {
 }
 checkCovariance(cholesterol$jasp, cholesterol$reduced$analyses, "model0")
 checkCovariance(cholesterol$jasp, cholesterol$full$analyses, "model1")
+
+# Independent SVD of equally weighted, stacked unit-column designs. Check the
+# native dimensions and every displayed proportion in both nested models.
+designTable <- native$modelContainer_collinearityTable
+expect_identical(designTable$title, "Collinearity diagnostics of the combined design")
+checkDesign <- function(id, fits, start) {
+  scaled <- lapply(fits, function(fit) {
+    x <- model.matrix(fit)
+    sweep(x, 2, sqrt(colSums(x^2)), "/")
+  })
+  s <- svd(do.call(rbind, scaled) / sqrt(length(fits)))
+  pooled <- cholesterol$jasp[[paste0("collinearity:", id)]]
+  expected <- sweep(s$v^2, 2, s$d^2, "/")
+  expected <- t(expected / rowSums(expected))
+  expect_equal(pooled$eigenvalue, s$d^2, tolerance = 1e-10)
+  expect_equal(pooled$condIndex, s$d[1] / s$d, tolerance = 1e-10)
+  fields <- vapply(designTable$schema$fields, `[[`, "", "name")
+  fields <- intersect(setdiff(fields, c("model", "dimension", "eigenvalue", "condIndex")), names(pooled))
+  expect_equal(unname(as.matrix(pooled[fields])), unname(expected), tolerance = 1e-10)
+  for (field in c("eigenvalue", "condIndex", fields))
+    expect_equal(vapply(designTable$data[start + seq_along(s$d)], `[[`, 0, field), pooled[[field]], tolerance = 1e-10)
+}
+checkDesign("model0", cholesterol$reduced$analyses, 0L)
+checkDesign("model1", cholesterol$full$analyses, 2L)
+designRuns <- cholesterol$jaspResults[1:2]
+for (i in seq_along(designRuns)) {
+  rows <- designRuns[[i]]$results$modelContainer$collection$modelContainer_collinearityTable$data
+  attached <- which(vapply(rows, function(row) startsWith(as.character(row$.miGram)[1L], "["), FALSE))
+  expect_identical(attached, c(1L, 3L))
+  rows[[1L]]$.miGram <- "[1,0,1]"
+  rows[[3L]]$.miGram <- ""
+  designRuns[[i]]$results$modelContainer$collection$modelContainer_collinearityTable$data <- rows
+}
+designReport <- cholesterol$poolJaspAnalysis(designRuns, cholesterol$poolingReference)$results$modelContainer$collection
+designRows <- designReport$modelContainer_collinearityTable$data
+expect_equal(designRows[[1L]]$eigenvalue, 1)
+expect_equal(designRows[[2L]]$condIndex, 1)
+expect_identical(designRows[[1L]]$bmi, "NA")
+expect_identical(designRows[[3L]]$eigenvalue, "NA")
+designNotes <- vapply(designReport$modelContainer_collinearityTable$footnotes, `[[`, "", "text")
+expect_true(any(grepl("repeated eigenspace", designNotes)))
+expect_true(any(grepl("cross-product", designNotes)))
+expect_true(is.finite(designReport$modelContainer_coeffTable$data[[1L]]$SE))
 
 # D2 uses actual logLik values, including the implicit omnibus null. Neither
 # the covariance matrix nor the likelihood tests depend on a Coefficients table.
@@ -263,7 +306,7 @@ for (variant in c("weighted", "noIntercept")) {
     dat <- mice::complete(ozone$imp, i)
     dat$w <- 1 + seq_len(nrow(dat)) / nrow(dat)
     opts <- list(data = dat, dependent = ~ Ozone, covariates = ~ Temp,
-                 modelTerms = ozone$models[2], miPooling = TRUE, covarianceMatrix = TRUE)
+                 modelTerms = ozone$models[2], miPooling = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE)
     if (variant == "weighted") opts$weights <- ~ w else opts$interceptTerm <- FALSE
     jaspTools::runAnalysisSyntax(do.call(jaspRegression::RegressionLinear, opts),
                                  view = FALSE, quiet = TRUE)[c("status", "results")]
@@ -273,7 +316,11 @@ for (variant in c("weighted", "noIntercept")) {
   if (variant == "weighted") {
     dat$w <- 1 + seq_len(nrow(dat)) / nrow(dat)
     null <- lm(Ozone ~ 1, dat, weights = w)
-  } else null <- lm(Ozone ~ 0, dat)
+  } else {
+    null <- lm(Ozone ~ 0, dat)
+    dimension <- pooled$modelContainer_collinearityTable$data[[1L]]
+    expect_equal(unname(unlist(dimension[c("eigenvalue", "condIndex", "Temp")])), rep(1, 3L))
+  }
   raw <- runs[[1]]$results$modelContainer$collection$modelContainer_summaryTable$data[[1]]
   expect_equal(raw$.miReferenceLogLik, as.numeric(logLik(null)))
   expect_true(is.finite(pooled$modelContainer_coeffCovMatrixTable$data[[1]]$Temp))
@@ -458,7 +505,7 @@ for (i in seq_along(scaledRuns)) {
   dat$bmi <- dat$bmi * 1e9
   scaledRuns[[i]] <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
-                     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, miPooling = TRUE),
+                     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
@@ -474,7 +521,7 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
   jaspSyntax::clearDatasetState()
   result <- jaspRegression::RegressionLinear(data = mice::complete(cholesterol$imp, i),
     dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
-    modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, miPooling = TRUE)
+    modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE, miPooling = TRUE)
   result$.__enclos_env__$private$getResults()
 })
 expect_equal(poolTables(rawResults, reference = scaledRuns[[1]]), original, tolerance = 1e-10)

@@ -14,7 +14,7 @@ analyse <- function(dat, coefficients = TRUE) {
   runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi,
                      factors = ~ age, modelTerms = models, coefficientEstimate = coefficients,
-                     descriptives = TRUE, covarianceMatrix = TRUE, coefficientCi = TRUE, fChange = TRUE,
+                     descriptives = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE, coefficientCi = TRUE, fChange = TRUE,
                      miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]

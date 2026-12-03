@@ -52,7 +52,7 @@ createJaspTable <- function(..., parent = NULL) {
 
 .miTable <- R6::R6Class("miTable", inherit = jaspBase:::jaspTableR, cloneable = FALSE,
   private = list(models = NULL, annotations = list(), plan = NULL, contrasts = NULL,
-    contrastStarted = FALSE,
+    contrastStarted = FALSE, designMatrices = list(),
     markContrasts = function(data) {
       n <- if (is.data.frame(data)) nrow(data) else 1L
       if (private$contrastStarted || !n) return(data)
@@ -74,8 +74,19 @@ createJaspTable <- function(..., parent = NULL) {
       if (!is.null(mi)) private$annotations[[name]] <- mi
       invisible(NULL)
     },
-    mi = function(family, adjust = "none", null = 0) {
-      private$contrasts <- list(family = family, adjust = adjust, null = null)
+    mi = function(family = NULL, adjust = "none", null = 0, model = NULL, scaledCrossproduct = NULL) {
+      if (is.null(model)) {
+        private$contrasts <- list(family = family, adjust = adjust, null = null)
+      } else if (!is.null(private$models)) {
+        # Evaluate the attachment only when capture is enabled. The registry
+        # already records coefficient order, so only one triangle is saved.
+        labels <- vapply(private$models, `[[`, "", "label")
+        fit <- private$models[[match(model, labels)]]
+        g <- scaledCrossproduct
+        if (is.matrix(g) && identical(rownames(g), names(fit$beta)) &&
+            identical(colnames(g), names(fit$beta)) && isSymmetric(unname(g)))
+          private$designMatrices[[model]] <- as.character(jsonlite::toJSON(g[lower.tri(g, diag = TRUE)], digits = I(17)))
+      }
     },
     setData = function(data) {
       if (!is.null(private$contrasts)) {
@@ -100,7 +111,8 @@ createJaspTable <- function(..., parent = NULL) {
           }
           return(super$addRows(rows, rowNames))
         }
-        if (is.data.frame(rows)) {
+        design <- any(vapply(private$annotations, function(a) identical(a$stat, "eigenvalue"), FALSE))
+        if (is.data.frame(rows) && !design) {
           if (length(miKey) != nrow(rows)) stop("Supply one pooling row key per data frame row.")
           for (i in seq_len(nrow(rows)))
             self$addRows(as.list(rows[i, , drop = FALSE]), rowNames = rowNames[i], miKey = miKey[i])
@@ -121,18 +133,28 @@ createJaspTable <- function(..., parent = NULL) {
         plan <- private$plan
         if (!is.null(plan$modelColumn)) {
           label <- rows[[plan$modelColumn]]
-          block <- plan$blocks[[label]]
-          if (is.null(block)) stop("Unregistered model in pooling table: ", label)
-          key <- if (is.null(miKey)) "" else as.character(miKey)
-          if (is.null(miKey) && length(block) != 1L)
-            stop("Supply the row key for a repeated model label: ", label)
-          metadata <- if (is.null(miKey)) block[[1L]] else block[[key]]
-          if (is.null(metadata)) stop("Unknown pooling row in model ", label, ": ", key)
-          rows <- c(rows, metadata)
+          block <- plan$blocks[[label[1L]]]
+          if (design && is.data.frame(rows)) {
+            if (!nrow(rows)) return(invisible(NULL))
+            if (length(unique(label)) != 1L || is.null(block))
+              stop("A collinearity block must identify one registered model.")
+            rows$.miModelId <- block$id
+            gram <- private$designMatrices[[label[1L]]]
+            rows$.miGram <- c(if (is.null(gram)) "" else gram, rep("", nrow(rows) - 1L))
+          } else {
+            if (is.null(block)) stop("Unregistered model in pooling table: ", label)
+            key <- if (is.null(miKey)) "" else as.character(miKey)
+            if (is.null(miKey) && length(block) != 1L)
+              stop("Supply the row key for a repeated model label: ", label)
+            metadata <- if (is.null(miKey)) block[[1L]] else block[[key]]
+            if (is.null(metadata)) stop("Unknown pooling row in model ", label, ": ", key)
+            rows <- c(rows, metadata)
+          }
         }
         if (first) {
-          rows$.miPooling <- plan$descriptor
-          rows$.miModels <- as.character(jsonlite::toJSON(lapply(private$models, `[[`, "terms")))
+          padding <- if (is.data.frame(rows)) rep("", nrow(rows) - 1L)
+          rows$.miPooling <- c(plan$descriptor, padding)
+          rows$.miModels <- c(as.character(jsonlite::toJSON(lapply(private$models, `[[`, "terms"))), padding)
         }
       }
       super$addRows(rows, rowNames)
@@ -271,6 +293,7 @@ createJaspTable <- function(..., parent = NULL) {
       .miDeclarationError("Invalid test or conflicting comparison on column ", field, ".")
   }
   stat <- vapply(annotations, `[[`, "", "stat")
+  if ("eigenvalue" %in% stat) return(.miDesignPlan(annotations, models))
   if ("covariance" %in% stat) return(.miCovariancePlan(annotations, models))
   primary <- vapply(annotations, function(a) is.null(a$id), FALSE)
   columns <- setNames(names(stat)[primary], stat[primary])
@@ -395,6 +418,35 @@ createJaspTable <- function(..., parent = NULL) {
   }
   hidden <- unique(c(".miPooling", ".miModels", unlist(lapply(rows, names), use.names = FALSE)))
   list(blocks = blocks, modelColumn = modelCol, hidden = hidden,
+       descriptor = do.call(.jaspPoolingDescriptor, unname(recipes)))
+}
+
+.miDesignPlan <- function(annotations, models) {
+  roles <- vapply(annotations, `[[`, "", "stat")
+  props <- roles == "varianceProportion"
+  required <- c("model", "id", "eigenvalue", "conditionIndex")
+  if (anyDuplicated(roles[!props]) || !setequal(roles[!props], required))
+    .miDeclarationError("Collinearity requires model, dimension ID, eigenvalue and condition-index columns.")
+  fields <- setNames(names(roles)[!props], roles[!props])
+  terms <- vapply(annotations[props], function(a) if (is.null(a$id)) "" else a$id, "")
+  if (any(!nzchar(terms)) || anyDuplicated(terms))
+    .miDeclarationError("Variance-proportion columns require distinct coefficient IDs.")
+  displayed <- Filter(function(m) !m$referenceOnly && any(m$terms != "(Intercept)"), models)
+  recipes <- lapply(displayed, function(m) {
+    # Bind the variance proportions to the coordinates of this model only.
+    coord <- match(terms, m$terms)
+    coord <- stats::setNames(coord[!is.na(coord)], names(terms)[!is.na(coord)])
+    columns <- roles[c(unname(fields[c("eigenvalue", "conditionIndex")]), names(coord))]
+    list(id = paste0("collinearity:", m$id), rule = "combinedDesign", keys = fields[["id"]],
+         where = list(field = ".miModelId", value = m$id),
+         expectedKeys = lapply(seq_along(m$terms), list),
+         coordinates = as.list(coord), inputs = list(scaledCrossproduct = ".miGram"),
+         carry = list(modelId = ".miModelId", dimension = fields[["id"]]), columns = as.list(columns),
+         display = list(labels = as.list(unname(fields[c("model", "id")])),
+                        cells = as.list(setNames(names(columns), names(columns)))))
+  })
+  names(displayed) <- vapply(displayed, `[[`, "", "label")
+  list(blocks = displayed, modelColumn = fields[["model"]], hidden = c(".miPooling", ".miModels", ".miModelId", ".miGram"),
        descriptor = do.call(.jaspPoolingDescriptor, unname(recipes)))
 }
 

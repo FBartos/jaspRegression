@@ -54,6 +54,7 @@
       if (identical(entry[["type"]], "table") && name %in% names(pooledTables)) {
         table <- pooledTables[[name]]
         nodes[[name]] <- table$table
+        metadata[[i]]$title <- table$table$title
         methods <<- union(methods, table$methods)
         rendered <<- c(rendered, name)
         keep[i] <- TRUE
@@ -98,6 +99,8 @@
 .renderJaspPoolingTable <- function(sources, outputs, pooled, diagnostics = FALSE) {
   table <- sources[[1L]]
   jobs <- lapply(outputs, `[[`, 1L)
+  if (any(vapply(jobs, function(job) identical(job$rule, "combinedDesign"), FALSE)))
+    table$title <- gettext("Collinearity diagnostics of the combined design")
   displays <- lapply(jobs, function(job) job$declaration$display)
 
   # Start from the original labels, groups and column formats.
@@ -148,17 +151,18 @@
     wrote <- FALSE
     reason <- attr(values, "poolingFailure", exact = TRUE)
     for (column in names(mapping)) {
+      cellReasons <- if (is.matrix(reason)) reason[, mapping[[column]]] else reason
       valuesToWrite <- values[[mapping[[column]]]]
       field <- fields[[match(column, columns)]]
       fractional[[column]] <<- fractional[[column]] ||
         (is.numeric(valuesToWrite) && any(valuesToWrite != trunc(valuesToWrite), na.rm = TRUE))
       for (i in seq_along(target)) {
         value <- valuesToWrite[[i]]
-        if (!is.null(reason) && !is.na(reason[i])) {
+        if (!is.null(cellReasons) && !is.na(cellReasons[i])) {
           row <- target[i]
-          failures <<- union(failures, reason[i])
+          failures <<- union(failures, cellReasons[i])
           # Native cell footnote references are zero-based indices.
-          index <- length(table$footnotes) + match(reason[i], failures) - 1L
+          index <- length(table$footnotes) + match(cellReasons[i], failures) - 1L
           notes <- rows[[row]][[".footnotes"]][[column]]
           rows[[row]][[".footnotes"]][[column]] <<- c(as.list(notes), list(index))
           rows[[row]][[column]] <<- if (identical(field$type, "mixed")) list(type = "string", value = "NA") else "NA"
@@ -236,7 +240,7 @@
       if (diagnostics) {
         method <- .jaspPoolingMethod(job, values, i)
         method <- switch(method, meanPoint = "Arithmetic mean", rmsPoint = "Root mean square",
-                         commonValue = "Common value", fisherZ = "Fisher z",
+                         commonValue = "Common value", fisherZ = "Fisher z", combinedDesign = "Combined design",
                          coefficientCovariance = "Total covariance", method)
         diagnosticRows[[length(diagnosticRows) + 1L]] <- c(
           list(label = label, quantity = quantity, method = method, m = length(sources)), d)
@@ -336,6 +340,7 @@
 }
 
 .jaspPoolingLegend <- list(
+  combinedDesign = list(symbol = "&thinsp;<sup>G</sup>", label = "Decomposition of the average normalized design cross-product"),
   D1 = list(symbol = "\u2020", label = "D1 pooled Wald test"),
   D2 = list(symbol = "\u2021", label = "D2 pooled likelihood-ratio statistics"),
   D3 = list(symbol = "\u00a7", label = "D3 pooled likelihood-ratio test"),

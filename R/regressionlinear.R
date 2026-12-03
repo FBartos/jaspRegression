@@ -673,14 +673,14 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateCollinearityDiagnosticsTable <- function(modelContainer, model, options, position) {
-  collDiagTable <- createJaspTable(gettext("Collinearity Diagnostics"))
+  collDiagTable <- createJaspTable(gettext("Collinearity Diagnostics"), parent = modelContainer)
   collDiagTable$dependOn("collinearityDiagnostic")
   collDiagTable$position <- position
 
-  collDiagTable$addColumnInfo(name = "model",      title = gettext("Model"),           type = "string", combine = TRUE)
-  collDiagTable$addColumnInfo(name = "dimension",  title = gettext("Dimension"),       type = "integer")
-  collDiagTable$addColumnInfo(name = "eigenvalue", title = gettext("Eigenvalue"),      type = "number")
-  collDiagTable$addColumnInfo(name = "condIndex",  title = gettext("Condition Index"), type = "number")
+  collDiagTable$addColumnInfo(name = "model",      title = gettext("Model"),           type = "string", combine = TRUE, mi = mi("model"))
+  collDiagTable$addColumnInfo(name = "dimension",  title = gettext("Dimension"),       type = "integer", mi = mi("id"))
+  collDiagTable$addColumnInfo(name = "eigenvalue", title = gettext("Eigenvalue"),      type = "number", mi = mi("eigenvalue"))
+  collDiagTable$addColumnInfo(name = "condIndex",  title = gettext("Condition Index"), type = "number", mi = mi("conditionIndex"))
 
   if (!is.null(model)) {
     .linregAddPredictorsAsColumns(collDiagTable, model, options[["interceptTerm"]], overtitle = gettext("Variance Proportions"), format = "number")
@@ -700,10 +700,11 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     collDiagData <- try(.linregGetCollinearityDiagnostics(model[[i]]$fit, columns, options$interceptTerm))
     if (jaspBase::isTryError(collDiagData)) {
 
-      collDiagData <- cbind(.isNewGroup = isNewGroup, model = model[[i]]$title)
+      collDiagData <- data.frame(.isNewGroup = isNewGroup, model = model[[i]]$title)
       collDiagTable$addFootnote(gettext("Some collinearity diagnostics could not be computed. This is expected if the model contains singularities."))
 
     } else {
+      collDiagTable$mi(model = model[[i]]$title, scaledCrossproduct = crossprod(.linregGetScaledPredictorMatrix(model[[i]]$fit)))
       collDiagData <- cbind(collDiagData, .isNewGroup = c(isNewGroup, rep(F, nrow(collDiagData) - 1)), model = model[[i]]$title)
     }
     collDiagTable$addRows(collDiagData)
@@ -1611,7 +1612,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
   ### ( see e.g., Liao & Valliant, 2012 )
   svdX  <- svd(X) # singular value decomposition
-  M     <- svdX$v %*% solve(diag(svdX$d))
+  M     <- svdX$v %*% solve(diag(svdX$d, nrow = length(svdX$d)))
   Q     <- M*M # Hadamard (elementwise) product
   tQ    <- t(Q)
 
@@ -1982,11 +1983,12 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 .linregAddPredictorsAsColumns <- function(jaspTable, model, includeIntercept = TRUE, type = "number", format = NULL, overtitle = NULL) {
 
   titles <- .linregMakePrettyNames(model)
-  if (!includeIntercept)
-    titles <- titles[-1L]
-
-  for (title in titles)
-    jaspTable$addColumnInfo(name = title, title = title, type = type, format = format, overtitle = overtitle)
+  terms <- .linregGetParameterNames(model)
+  indices <- seq_along(titles)
+  if (!includeIntercept) indices <- indices[terms != "(Intercept)"]
+  for (i in indices)
+    jaspTable$addColumnInfo(name = titles[i], title = titles[i], type = type, format = format, overtitle = overtitle,
+                            mi = mi("varianceProportion", id = decodeColNames(terms[i])))
 
 }
 

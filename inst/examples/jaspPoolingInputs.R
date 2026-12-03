@@ -297,6 +297,7 @@ validateJaspPoolingDeclarations <- function(reference) {
     if (!is.list(recipe) || anyDuplicated(names(recipe)) ||
         !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
                                   if (identical(recipe$rule, "coefficientCovariance")) "columnTerm",
+                                  if (identical(recipe$rule, "combinedDesign")) "coordinates",
                                   if (identical(recipe$rule, "rubinScalar")) "contrast",
                                   "display")))
       stop("Invalid pooling output recipe on table ", tableId, ".")
@@ -390,6 +391,15 @@ validateJaspPoolingDeclarations <- function(reference) {
                       columns = bindingOrder(columns), where = where)
   if (rule == "coefficientCovariance")
     declaration$columnTerm <- .jaspPoolingString(recipe$columnTerm, "covariance column term")
+  if (rule == "combinedDesign") {
+    coords <- recipe$coordinates
+    if (!is.list(coords) || anyDuplicated(names(coords)) ||
+        !setequal(names(coords), names(columns)[columns == "varianceProportion"]) ||
+        !all(vapply(coords, function(i) is.integer(i) && length(i) == 1L && i %in% seq_along(recipe$expectedKeys), FALSE)) ||
+        anyDuplicated(unlist(coords, use.names = FALSE)))
+      stop("Invalid coefficient coordinates for ", id, ".")
+    declaration$coordinates <- coords
+  }
   if (!is.null(recipe$contrast)) {
     a <- recipe$contrast
     if (!is.list(a) || !setequal(names(a), c("family", "adjust", "null")) ||
@@ -407,7 +417,8 @@ validateJaspPoolingDeclarations <- function(reference) {
       !all(vapply(rows, function(row) is.list(row) && !anyDuplicated(names(row)), FALSE)))
     .jaspImputationFailure("rows", "Missing or ambiguous source data in ", table$name, " for ", id, ".")
   hidden <- grep("^\\.mi", unique(unlist(lapply(rows, names))), value = TRUE)
-  missing <- setdiff(c(keys, identity, inputs, carry, where$field), c(fields, hidden))
+  rowInputs <- if (is.null(kind$poolBlock)) inputs
+  missing <- setdiff(c(keys, identity, rowInputs, carry, where$field), c(fields, hidden))
   if (length(missing))
     .jaspImputationFailure("columns", "Input table ", table$name, " for ", id, " is missing declared columns: ", paste(missing, collapse = ", "), ".")
   if (!is.null(where))
@@ -434,6 +445,7 @@ validateJaspPoolingDeclarations <- function(reference) {
                               is.na(.jaspPoolingOptionalNumber(row[[inputs[["estimate"]]]], "estimate"))) NA_real_ else 0
       return(shape)
     }
+    if (!is.null(kind$poolBlock)) return(list())
     values <- Map(function(field, optional) {
       if (optional) .jaspPoolingOptionalNumber(row[[field]], field) else .jaspPoolingValue(row[[field]], field)
     }, inputs, names(inputs) %in% kind$nullableInputs)
@@ -451,7 +463,8 @@ validateJaspPoolingDeclarations <- function(reference) {
   })
 
   declaration["expectedKeys"] <- list(if (!is.null(recipe$expectedKeys)) rowKeys)
-  list(declaration = declaration, keys = rowKeys, rows = operands, rule = rule, columns = columns,
+  block <- if (!is.null(kind$poolBlock) && !structureOnly && length(rows)) rows[[1L]][unname(inputs)]
+  list(declaration = declaration, keys = rowKeys, rows = operands, block = block, rule = rule, columns = columns,
        carry = lapply(carry, function(field) {
          if (length(rows)) return(unlist(lapply(rows, function(row) .jaspRowValues(row, field)), use.names = FALSE))
          type <- if (field %in% fields) table$schema$fields[[match(field, fields)]]$type

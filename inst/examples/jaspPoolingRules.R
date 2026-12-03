@@ -156,6 +156,68 @@
   }
 )
 
+# Collinearity diagnostics of the combined design ----
+# Each model contributes one packed cross-product of its unit-length,
+# uncentered design columns. Decompose the average once for the entire block.
+.poolJaspCombinedDesign <- function(imputations) {
+  job <- imputations[[1L]]
+  p <- length(job$keys)
+  columns <- lapply(job$columns, function(role) rep(NA_real_, p))
+  output <- as.data.frame(c(job$carry, columns), optional = TRUE)
+  reasons <- matrix(NA_character_, p, length(columns), dimnames = list(NULL, names(columns)))
+  packed <- lapply(imputations, function(run) {
+    raw <- run$block[[1L]]
+    if (!is.character(raw) || length(raw) != 1L || !nzchar(raw)) return(NULL)
+    tryCatch(jsonlite::fromJSON(raw), error = function(e) NULL)
+  })
+  size <- p * (p + 1) / 2
+  valid <- vapply(packed, function(x) is.numeric(x) && is.null(dim(x)) && length(x) == size &&
+                    all(is.finite(x)) && all(abs(x) <= 1 + 1e-10), FALSE)
+  if (!all(valid)) {
+    reasons[,] <- "A retained imputation lacks a valid scaled design cross-product for this model."
+  } else {
+    gram <- matrix(0, p, p)
+    gram[lower.tri(gram, diag = TRUE)] <- Reduce(`+`, packed) / length(packed)
+    gram[upper.tri(gram)] <- t(gram)[upper.tri(gram)]
+    eig <- eigen(gram, symmetric = TRUE)
+    lambda <- eig$values
+    tol <- 16 * .Machine$double.eps * p * max(1, lambda)
+    if (any(abs(diag(gram) - 1) > 1e-10) || any(lambda < -tol)) {
+      reasons[,] <- "The combined matrix is not a scaled design cross-product."
+    } else {
+      lambda <- pmax(0, lambda)
+      resolved <- lambda > tol
+      tied <- abs(diff(lambda)) <= tol
+      tied <- c(FALSE, tied) | c(tied, FALSE)
+      if (all(resolved)) {
+        contributions <- sweep(eig$vectors^2, 2L, lambda, "/")
+        proportions <- contributions / rowSums(contributions)
+      }
+      for (field in names(columns)) {
+        role <- job$columns[[field]]
+        if (role == "eigenvalue") output[[field]] <- lambda
+        if (role == "conditionIndex") {
+          output[[field]][resolved] <- sqrt(lambda[1L] / lambda[resolved])
+          reasons[!resolved, field] <- "The combined design is numerically singular in this dimension."
+        }
+        if (role == "varianceProportion") {
+          if (all(resolved)) {
+            output[[field]][!tied] <- proportions[job$declaration$coordinates[[field]], !tied]
+            reasons[tied, field] <- "Individual variance proportions are undefined in a repeated eigenspace."
+          } else reasons[, field] <- "Variance proportions require a nonsingular combined design."
+        }
+      }
+    }
+  }
+  if (any(!is.na(reasons))) attr(output, "poolingFailure") <- reasons
+  output
+}
+
+.jaspPoolingRules$combinedDesign <- list(
+  requiredInputs = "scaledCrossproduct", statistics = list(eigenvalue = 0, conditionIndex = 0, varianceProportion = 0),
+  poolBlock = .poolJaspCombinedDesign
+)
+
 # Nested likelihood-ratio tests (D2) ----
 .jaspPoolingRules$likelihoodD2 <- list(
   requiredInputs = c("full", "reduced", "testDf"),

@@ -67,6 +67,10 @@ poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = 
     imputations <- outputs[[id]]
     job <- imputations[[1L]]
     rule <- .jaspPoolingRules[[job$rule]]
+    if (!is.null(rule$poolBlock)) {
+      pooled[[id]] <- rule$poolBlock(imputations)
+      next
+    }
     rows <- lapply(seq_along(job$rows), function(i) {
       inputs <- lapply(imputations, function(imputation) imputation$rows[[i]])
       tryCatch({

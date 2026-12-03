@@ -114,6 +114,10 @@
     stop("A display label is missing from the schema of ", table$name, ".", call. = FALSE)
 
   rowFormat <- c(".isNewGroup", ".isNewSubGroup", ".rowLevel", ".footnotes")
+  if (any(vapply(source, function(row) identical(row$.miPerFitFootnotes, "true"), FALSE))) {
+    table$footnotes <- list()
+    rowFormat <- setdiff(rowFormat, ".footnotes")
+  }
   blank <- stats::setNames(lapply(fields[!columns %in% labels], function(field) {
     # JASP expects a typed value object in a mixed column, including blanks.
     if (identical(field$type, "mixed")) list(type = "string", value = "") else NULL

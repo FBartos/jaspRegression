@@ -43,18 +43,31 @@ registerMiModel <- function(parent, id, fit, label = id, weights = NULL, referen
 
 # The extra parent argument opts a table into this API. Other module tables
 # still use the unmodified jaspBase constructor and its original defaults.
-createJaspTable <- function(..., parent = NULL) {
+createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   if (is.null(parent)) return(jaspBase::createJaspTable(...))
   models <- attr(parent, "miModels", exact = TRUE)
   option <- attr(parent, "miCaptureOption", exact = TRUE)
-  table <- .miTable$new(..., models = models, capture = is.null(option) || isTRUE(attr(parent, "miCaptureEnabled", exact = TRUE)))
+  table <- .miTable$new(..., models = models, perFitFootnotes = perFitFootnotes,
+                        capture = is.null(option) || isTRUE(attr(parent, "miCaptureEnabled", exact = TRUE)))
   if (!is.null(option)) table$dependOn(option)
   table
 }
 
 .miTable <- R6::R6Class("miTable", inherit = jaspBase:::jaspTableR, cloneable = FALSE,
   private = list(models = NULL, annotations = list(), plan = NULL, contrasts = NULL,
-    capture = FALSE, started = FALSE, markerDeclared = FALSE, scaledCrossproduct = NULL,
+    capture = FALSE, started = FALSE, markerDeclared = FALSE, perFitFootnotes = FALSE, scaledCrossproduct = NULL,
+    markTable = function(data, descriptor) {
+      metadata <- list(.miPooling = descriptor)
+      if (private$perFitFootnotes) metadata$.miPerFitFootnotes <- "true"
+      for (field in names(metadata)) {
+        if (!private$markerDeclared) self$addColumnInfo(name = field, type = "string")
+        if (is.data.frame(data)) data[[field]] <- c(metadata[[field]], rep("", nrow(data) - 1L))
+        else if (is.null(names(data))) data[[1L]][[field]] <- metadata[[field]]
+        else data[[field]] <- metadata[[field]]
+      }
+      private$markerDeclared <- TRUE
+      data
+    },
     plain = function() {
       roles <- vapply(private$annotations, `[[`, "", "stat")
       private$capture && length(roles) && !"model" %in% roles
@@ -68,17 +81,14 @@ createJaspTable <- function(..., parent = NULL) {
         else .miContrastDescriptor(private$annotations, private$contrasts),
         jaspMiDeclarationError = function(e) as.character(jsonlite::toJSON(
           list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)))
-      if (!private$markerDeclared) self$addColumnInfo(name = ".miPooling", type = "string")
-      private$markerDeclared <- TRUE
-      if (batch) data[[1L]]$.miPooling <- descriptor
-      else data$.miPooling <- c(descriptor, rep("", n - 1L))
       private$started <- TRUE
-      data
+      private$markTable(data, descriptor)
     }),
   public = list(
-    initialize = function(..., models = NULL, capture = FALSE) {
+    initialize = function(..., models = NULL, capture = FALSE, perFitFootnotes = FALSE) {
       super$initialize(...)
       private$capture <- capture
+      private$perFitFootnotes <- perFitFootnotes
       private$models <- models
     },
     addColumnInfo = function(name = NULL, ..., mi = NULL, visible = TRUE) {
@@ -115,7 +125,7 @@ createJaspTable <- function(..., parent = NULL) {
               marker <- jsonlite::toJSON(list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)
               list(descriptor = as.character(marker), hidden = c(".miPooling", ".miModels"))
             })
-          for (field in private$plan$hidden)
+          for (field in setdiff(private$plan$hidden, ".miPooling"))
             super$addColumnInfo(name = field, type = if (field == ".miCompleteDf") "integer" else
               if (field %in% c(".miBeta", ".miLogLik", ".miReferenceLogLik", ".miTestDf")) "number" else "string")
         }
@@ -141,7 +151,7 @@ createJaspTable <- function(..., parent = NULL) {
         }
         if (first) {
           padding <- if (is.data.frame(rows)) rep("", nrow(rows) - 1L)
-          rows$.miPooling <- c(plan$descriptor, padding)
+          rows <- private$markTable(rows, plan$descriptor)
           rows$.miModels <- c(as.character(jsonlite::toJSON(lapply(private$models, `[[`, "terms"))), padding)
         }
       }

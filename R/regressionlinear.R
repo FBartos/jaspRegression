@@ -67,7 +67,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   finalModel <- model[[length(model)]]
 
   if (options$residualCasewiseDiagnostic && is.null(modelContainer[["influenceTable"]]))
-    .glmInfluenceTable(modelContainer, finalModel[["fit"]], dataset, options, ready = ready, position = 9)
+    .glmInfluenceTable(modelContainer, finalModel[["fit"]], dataset, options, ready = ready, position = 9,
+                       poolColumns = list(caseN = mi("id"), cooksDistance = mi("gen")))
 
   if (isTRUE(options[["residualsSavedToData"]]) && isTRUE(options[["residualsSavedToDataColumn"]] != "") && is.null(modelContainer[["residualsSavedToDataColumn"]]))
     .regressionExportResiduals(modelContainer, finalModel[["fit"]], dataset, options)

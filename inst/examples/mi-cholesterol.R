@@ -15,13 +15,17 @@ analyse <- function(dat, coefficients = TRUE) {
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi,
                      factors = ~ age, modelTerms = models, coefficientEstimate = coefficients,
                      descriptives = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE, coefficientCi = TRUE, fChange = TRUE,
-                     miPooling = TRUE),
+                     residualCasewiseDiagnostic = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
 
 # The runner supplies the intended layout once, before analysing the imputations.
-referenceData <- na.omit(imp$data[c("chl", "bmi", "age")])
+# Keep the original case roster for the casewise table. These placeholders
+# allow a reference fit and contribute no values to the pooled report.
+referenceData <- imp$data[c("chl", "bmi", "age")]
+for (variable in c("chl", "bmi"))
+  referenceData[[variable]][is.na(referenceData[[variable]])] <- mean(referenceData[[variable]], na.rm = TRUE)
 stopifnot(identical(levels(droplevels(referenceData$age)), levels(imp$data$age)))
 poolingReference <- jaspPoolingReference(analyse(referenceData))
 jaspResults <- lapply(seq_len(imp$m), function(i) analyse(complete(imp, i)))

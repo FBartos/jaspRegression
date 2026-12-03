@@ -767,7 +767,7 @@
 
 
 # Table: Influential cases
-.glmInfluenceTable <- function(jaspResults, model, dataset, options, ready, position) {
+.glmInfluenceTable <- function(jaspResults, model, dataset, options, ready, position, poolColumns = list()) {
 
   tableOptionsOn <- c(options[["dfbetas"]],
                       options[["dffits"]],
@@ -786,13 +786,11 @@
   tableOptionsClicked <- c("cooksDistance", tableOptionsClicked)
 
   if (is.null(jaspResults[["influenceTable"]])) {
-    influenceTable <- createJaspTable(gettext("Influential Cases"))
+    influenceTable <- createJaspTable(gettext("Influential Cases"), parent = jaspResults, perFitFootnotes = TRUE)
     influenceTable$dependOn(c(tableOptions, "dependent", "method", "modelTerms", "interceptTerm",
                               "residualCasewiseDiagnostic", "residualCasewiseDiagnosticType",
                               "residualCasewiseDiagnosticZThreshold",
                               "residualCasewiseDiagnosticCooksDistanceThreshold"))
-    if (!is.null(options$miPooling))
-      influenceTable$dependOn("miPooling")
     influenceTable$position <- position
     influenceTable$showSpecifiedColumnsOnly <- TRUE
     jaspResults[["influenceTable"]] <- influenceTable
@@ -819,7 +817,7 @@
 
 
     depType <- if (is.numeric(dataset[[options[["dependent"]]]]))  "number" else "string"
-    influenceTable$addColumnInfo(name = "caseN", title = "Case Number", type = "integer")
+    influenceTable$addColumnInfo(name = "caseN", title = "Case Number", type = "integer", mi = poolColumns[["caseN"]])
     influenceTable$addColumnInfo(name = "stdResidual", title = gettext("Std. Residual"),   type = "number", format = "dp:3")
     influenceTable$addColumnInfo(name = "dependent",   title = options$dependent,          type = depType)
     influenceTable$addColumnInfo(name = "predicted",   title = gettext("Predicted Value"), type = "number")
@@ -842,7 +840,7 @@
       } else {
         colNameList <- c(colNameList, option)
         colTitle    <- tableOptionToColName(option)
-        influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number")
+        influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number", mi = poolColumns[[option]])
       }
     }
 
@@ -883,15 +881,14 @@
   influenceResData[["predicted"]] <- model$fitted.values
   influenceResData[["residual"]] <- model$residual
 
-  modelMatrix <- as.data.frame(model.matrix(model))
-  modelMatrix <- modelMatrix[colnames(modelMatrix) != "(Intercept)"]
-
-  if (ncol(modelMatrix) > 0) {
-    influenceResData[["mahalanobis"]] <- mahalanobis(modelMatrix, center = colMeans(modelMatrix), cov = cov(modelMatrix))
-  } else if (options[["mahalanobis"]]) {
-    influenceTable$addFootnote(
-      gettext("Mahalanobis distance cannot be computed for the intercept only model.")
-    )
+  if (isTRUE(options[["mahalanobis"]])) {
+    modelMatrix <- as.data.frame(model.matrix(model))
+    modelMatrix <- modelMatrix[colnames(modelMatrix) != "(Intercept)"]
+    if (ncol(modelMatrix) > 0) {
+      influenceResData[["mahalanobis"]] <- mahalanobis(modelMatrix, center = colMeans(modelMatrix), cov = cov(modelMatrix))
+    } else {
+      influenceTable$addFootnote(gettext("Mahalanobis distance cannot be computed for the intercept only model."))
+    }
   }
 
   if (isTRUE(options$miPooling))

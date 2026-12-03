@@ -67,7 +67,35 @@ expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "F")
 expect_true("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 5L, "df"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 1L, "F"))
 expect_false("\u2020" %in% cellSymbols(native$modelContainer_anovaTable, 4L, "MS"))
-expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable", "coeffCovMatrixTable", "descriptivesTable", "collinearityTable")))
+expect_setequal(names(native), paste0("modelContainer_", c("summaryTable", "anovaTable", "coeffTable", "coeffCovMatrixTable", "descriptivesTable", "collinearityTable", "influenceTable")))
+
+# Cook's distance uses only each saved case ID and its unrounded distance.
+caseTable <- native$modelContainer_influenceTable
+caseOutput <- cholesterol$jasp$modelContainer_influenceTable$cooksDistance
+perFit <- vapply(cholesterol$full$analyses, cooks.distance, numeric(nrow(cholesterol$imp$data)))
+expect_equal(caseOutput$caseN, seq_len(nrow(perFit)))
+expect_equal(caseOutput$cooksDistance, unname(rowMeans(perFit)), tolerance = 1e-10)
+expect_equal(vapply(caseTable$data, `[[`, 0, "cooksDistance"), caseOutput$cooksDistance)
+expect_length(caseTable$data, nrow(perFit))
+expect_false(any(vapply(caseTable$footnotes, function(note) identical(note$symbol, "*"), FALSE)))
+expect_true(all(vapply(caseTable$data, function(row) identical(row$residual, "\u2014"), FALSE)))
+sourceCases <- cholesterol$jaspResults[[1]]$results$modelContainer$collection$modelContainer_influenceTable
+caseRecipe <- jsonlite::parse_json(sourceCases$data[[1L]]$.miPooling)$outputs[[1L]]
+expect_identical(caseRecipe$inputs, list(estimate = "cooksDistance"))
+expect_identical(caseRecipe$keys, list("caseN"))
+expect_null(sourceCases$data[[1L]]$.miModels)
+expect_null(sourceCases$data[[1L]]$mahalanobis)
+caseRuns <- cholesterol$jaspResults[1:2]
+sourceCases$footnotes <- list(list(symbol = "*", text = "Flagged in the first fit"))
+sourceCases$data[[1L]]$.footnotes <- list(cooksDistance = list(0L))
+caseRuns[[1L]]$results$modelContainer$collection$modelContainer_influenceTable <- sourceCases
+caseReport <- cholesterol$poolJaspAnalysis(caseRuns, cholesterol$poolingReference)$results$modelContainer$collection
+expect_false(any(vapply(caseReport$modelContainer_influenceTable$footnotes, function(n) identical(n$symbol, "*"), FALSE)))
+expect_identical(cellSymbols(caseReport$modelContainer_influenceTable, 1L, "cooksDistance"),
+                 cholesterol$.jaspPoolingLegend$meanPoint$symbol)
+sourceCases$data <- rev(sourceCases$data)
+caseRuns[[1L]]$results$modelContainer$collection$modelContainer_influenceTable <- sourceCases
+expect_error(cholesterol$poolJaspResults(caseRuns, cholesterol$poolingReference), "Imputation 1.*row")
 
 # Reconstruct Rubin's total covariance independently, including off-diagonals.
 checkCovariance <- function(pooled, fits, modelId) {
@@ -512,7 +540,8 @@ for (i in seq_along(scaledRuns)) {
   dat$bmi <- dat$bmi * 1e9
   scaledRuns[[i]] <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
-                     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE, miPooling = TRUE),
+                     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
+                     residualCasewiseDiagnostic = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
@@ -528,7 +557,8 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
   jaspSyntax::clearDatasetState()
   result <- jaspRegression::RegressionLinear(data = mice::complete(cholesterol$imp, i),
     dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
-    modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE, miPooling = TRUE)
+    modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
+    residualCasewiseDiagnostic = TRUE, miPooling = TRUE)
   result$.__enclos_env__$private$getResults()
 })
 expect_equal(poolTables(rawResults, reference = scaledRuns[[1]]), original, tolerance = 1e-10)

@@ -611,8 +611,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
   partPartialTable$addColumnInfo(name = "model",   title = gettext("Model"),   type = "string", combine = TRUE, mi = mi("model"))
   partPartialTable$addColumnInfo(name = "name",    title = "",                 type = "string", mi = mi("id"))
-  partPartialTable$addColumnInfo(name = "partial", title = gettext("Partial"), type = "number", format = "dp:3", mi = mi("correlation"))
-  partPartialTable$addColumnInfo(name = "part",    title = gettext("Part"),    type = "number", format = "dp:3", mi = mi("correlation"))
+  partPartialTable$addColumnInfo(name = "partial", title = gettext("Partial"), type = "number", format = "dp:3", mi = mi("cor"))
+  partPartialTable$addColumnInfo(name = "part",    title = gettext("Part"),    type = "number", format = "dp:3", mi = mi("cor"))
 
   if (!is.null(model)) {
     .linregAddInterceptNotShownFootnote(partPartialTable, model, options)
@@ -650,7 +650,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     titles <- .linregMakePrettyNames(model)
     for (j in which(terms != "(Intercept)"))
       covMatTable$addColumnInfo(name = titles[j], title = titles[j], type = "number",
-                                mi = mi("covariance", term = decodeColNames(terms[j])))
+                                mi = mi("cov", term = decodeColNames(terms[j])))
     .linregAddInterceptNotShownFootnote(covMatTable, model, options)
     .linregFillCoefficientsCovarianceMatrixTable(covMatTable, model, options)
   }

@@ -329,7 +329,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
         !all(names(a) %in% c("stat", "term", "pool", "test", "ref", "level", "adjusted", "threshold", "from", "operation", "first")) ||
         !is.character(a$stat) || length(a$stat) != 1L || is.na(a$stat))
       .miDeclarationError("Invalid pooling role on column ", field, ".")
-    if (!is.null(a$term) && (!a$stat %in% c("covariance", "varianceProportion") ||
+    if (!is.null(a$term) && (!a$stat %in% c("cov", "varianceProportion") ||
         !is.character(a$term) || length(a$term) != 1L || is.na(a$term) || !nzchar(a$term)))
       .miDeclarationError("Invalid coefficient coordinate on column ", field, ".")
     if (!is.null(a$adjusted) && (a$stat != "R2" || !is.logical(a$adjusted) || length(a$adjusted) != 1L || is.na(a$adjusted)))
@@ -354,8 +354,8 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   }
   stat <- vapply(annotations, `[[`, "", "stat")
   if (!is.null(scaledCrossproduct)) return(.miDesignPlan(annotations, models, scaledCrossproduct))
-  if ("covariance" %in% stat) return(.miCovariancePlan(annotations, models))
-  if ("correlation" %in% stat) return(.miCorrelationPlan(stat, models))
+  if ("cov" %in% stat) return(.miCovariancePlan(annotations, models))
+  if ("cor" %in% stat) return(.miCorrelationPlan(stat, models))
   fitFields <- names(stat)[stat == "R2"]
   independent <- stat %in% c("gen", "R2")
   columns <- setNames(names(stat)[!independent], stat[!independent])
@@ -486,7 +486,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
 .miCorrelationPlan <- function(roles, models) {
   modelCol <- names(roles)[roles == "model"]
   rowCol <- names(roles)[roles == "id"]
-  fields <- names(roles)[roles == "correlation"]
+  fields <- names(roles)[roles == "cor"]
   if (length(modelCol) != 1L || length(rowCol) != 1L || length(fields) + 2L != length(roles))
     .miDeclarationError("Correlation rows require a model, a term ID and correlation columns.")
   keys <- c(".miModelId", ".miTermId")
@@ -550,7 +550,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   roles <- vapply(annotations, `[[`, "", "stat")
   modelCol <- names(roles)[roles == "model"]
   termCol <- names(roles)[roles == "id"]
-  fields <- annotations[roles == "covariance"]
+  fields <- annotations[roles == "cov"]
   if (length(modelCol) != 1L || length(termCol) != 1L || length(fields) + 2L != length(roles))
     .miDeclarationError("A covariance table requires model and term IDs and named covariance columns.")
   columnTerms <- vapply(fields, function(a) if (is.null(a$term)) "" else a$term, "")

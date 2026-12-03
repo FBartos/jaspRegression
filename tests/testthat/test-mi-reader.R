@@ -63,6 +63,22 @@ test_that("a table with a declaration error and no registry cannot exclude healt
   expect_error(miReader$poolJaspResults(list(ref, bad), ref), "ordered coefficient names")
 })
 
+test_that("every available registry agrees when the intended registry is unavailable", {
+  unknown <- miReaderRun(9)
+  unknown$results$first$data[[1L]]$.miPooling <- '{"version":3,"error":"Missing registry"}'
+  withModel <- function(term) {
+    run <- miReaderRun()
+    run$results$first$data[[1L]]$.miModels <- as.character(jsonlite::toJSON(list(model = c("(Intercept)", term))))
+    run
+  }
+  known <- list(withModel("wt"), withModel("hp"))
+  for (position in 0:2) {
+    runs <- append(known, list(unknown), after = position)
+    for (policy in c("error", "drop"))
+      expect_error(miReader$poolJaspResults(runs, unknown, on_failure = policy), "different known model signatures")
+  }
+})
+
 test_that("excluding a failed run restores tables with healthy retained declarations", {
   ref <- miReaderRun()
   broken <- miReaderRun(9)

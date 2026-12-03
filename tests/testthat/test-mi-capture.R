@@ -172,14 +172,16 @@ test_that("recoded nested models retain likelihood inputs", {
 
 test_that("external comparison models use the same response, weights and offsets", {
   dat <- transform(mtcars, w = rep(c(1, 2), 16), off = wt / 10)
-  run <- function(full, base) {
+  run <- function(full, base = NULL) {
     cpp <- jaspBase:::create_cpp_jaspResults("Comparison checks", NULL)
     parent <- jaspRegression:::miCapture(jaspBase:::jaspResultsR$new(cpp), enabled = TRUE)
-    parent <- jaspRegression:::registerMiModel(parent, "base", base, referenceOnly = TRUE)
+    if (!is.null(base))
+      parent <- jaspRegression:::registerMiModel(parent, "base", base, referenceOnly = TRUE)
     parent <- jaspRegression:::registerMiModel(parent, "full", full)
     tab <- jaspRegression:::createJaspTable("Comparison", parent = parent)
     tab$addColumnInfo("model", type = "string", mi = mi("model"))
-    tab$addColumnInfo("F", type = "number", mi = mi("F", ref = jaspRegression:::miModel("base")))
+    comparison <- if (is.null(base)) "previous" else jaspRegression:::miModel("base")
+    tab$addColumnInfo("F", type = "number", mi = mi("F", ref = comparison))
     tab$addRows(list(model = "full", F = 1))
     parent[["comparison"]] <- tab
     cpp$complete()
@@ -204,6 +206,37 @@ test_that("external comparison models use the same response, weights and offsets
     expect_identical(native$status, "complete")
     expect_error(validateJaspPoolingDeclarations(native), paste0("comparison: .*", reason))
   }
+
+  # The original call is not a record of the data. These fits share a call
+  # environment, but it held different responses and designs when they ran.
+  train <- transform(dat, y = disp, cyl = factor(cyl))
+  wrongY <- lm(y ~ wt, train, model = FALSE, x = TRUE, y = TRUE)
+  train$y <- train$mpg
+  base <- lm(y ~ wt:cyl, train, model = FALSE, x = TRUE, y = TRUE)
+  full <- lm(y ~ wt + disp + wt:cyl, train, model = FALSE, x = TRUE, y = TRUE)
+  frame <- lm(y ~ wt:cyl, train)
+  onlyY <- lm(y ~ wt + hp, train, weights = w, offset = off, model = FALSE, y = TRUE)
+  baseline <- lm(y ~ 1, train, weights = w, offset = off)
+  onlyX <- lm(y ~ wt, train, model = FALSE, x = TRUE)
+  neither <- lm(y ~ wt, train, model = FALSE)
+  train$wt <- train$hp ^ 2
+  wrongX <- lm(y ~ wt, train, model = FALSE, x = TRUE, y = TRUE)
+  expect_error(validateJaspPoolingDeclarations(run(full, wrongY)), "comparison: .*same response")
+  expect_error(validateJaspPoolingDeclarations(run(full, wrongX)), "comparison: .*not nested")
+  rm(train)
+
+  for (ref in list(base, frame)) {
+    native <- run(full, ref)
+    expect_true(validateJaspPoolingDeclarations(native))
+    values <- poolJaspResults(list(native, native), native, rules = list(model_comparison = "likelihood"))
+    expect_equal(values$comparison$blockChange$F, 2 * as.numeric(logLik(full) - logLik(ref)))
+  }
+  native <- run(onlyY)
+  values <- poolJaspResults(list(native, native), native, rules = list(model_comparison = "likelihood"))
+  expect_equal(values$comparison$blockChange$F, 2 * as.numeric(logLik(onlyY) - logLik(baseline)) / 2)
+  expect_error(validateJaspPoolingDeclarations(run(full, onlyX)), "comparison: .*base must retain its response")
+  expect_error(validateJaspPoolingDeclarations(run(onlyY, base)), "comparison: .*full must retain its design")
+  expect_error(validateJaspPoolingDeclarations(run(neither)), "comparison: .*full must retain its response")
 })
 
 test_that("covariance, design and case diagnostics preserve escaped predictor names", {
@@ -265,4 +298,29 @@ test_that("nonestimable fits return a JASP validation reason", {
   expect_identical(failed$status, "validationError")
   expect_match(failed$results$errorMessage, "finite estimate.*positive SE")
   expect_false(grepl("Stack trace|terminated unexpectedly", failed$results$errorMessage))
+})
+
+test_that("visible case fields cannot be mistaken for a model registry", {
+  ids <- c(".miModelsLabel", ".miModels")
+  jaspSyntax::loadDataSet(setNames(data.frame(a = 1:2, b = 1:2), ids))
+  on.exit(jaspSyntax::clearDatasetState())
+  encoded <- names(jaspSyntax::readLoadedDataset(decode = FALSE))
+  for (field in encoded) {
+    id <- jaspBase::decodeColNames(field)
+    cpp <- jaspBase:::create_cpp_jaspResults("Case summaries", NULL)
+    parent <- jaspRegression:::miCapture(jaspBase:::jaspResultsR$new(cpp), enabled = TRUE)
+    tab <- jaspRegression:::createJaspTable("Case summaries", parent = parent)
+    tab$addColumnInfo(field, type = "string", mi = mi("id"))
+    tab$addColumnInfo("score", type = "number", mi = mi("gen"))
+    tab$setData(setNames(data.frame("Case A", 9), c(field, "score")))
+    parent[["cases"]] <- tab
+    cpp$complete()
+    run <- jsonlite::parse_json(parent$.__enclos_env__$private$getResults())
+    expect_true(id %in% vapply(run$results$cases$schema$fields, `[[`, "", "name"))
+    inputs <- list(run, run)
+    expect_identical(poolJaspResults(inputs, run)$cases$score[[id]], "Case A")
+    row <- poolJaspAnalysis(inputs, run)$results$cases$data[[1L]]
+    expect_identical(row[[id]], "Case A")
+    expect_equal(row$score, 9)
+  }
 })

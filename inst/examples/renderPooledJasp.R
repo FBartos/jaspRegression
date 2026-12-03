@@ -196,7 +196,8 @@
   fields <- table$schema$fields
   columns <- vapply(fields, `[[`, "", "name")
   rowFormat <- c(".isNewGroup", ".isNewSubGroup", ".rowLevel", ".footnotes")
-  if (any(vapply(table$data, function(row) identical(row$.miPerFitFootnotes, "true"), FALSE)))
+  if (!".miPerFitFootnotes" %in% columns &&
+      any(vapply(table$data, function(row) identical(row[[".miPerFitFootnotes"]], "true"), FALSE)))
     table <- .clearJaspFootnotes(table)
   blank <- stats::setNames(lapply(fields[!columns %in% labels], function(field) {
     # JASP expects a typed value object in a mixed column, including blanks.

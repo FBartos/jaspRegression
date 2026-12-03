@@ -266,14 +266,35 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   bound
 }
 
+# model.frame.lm can reevaluate the original call when its frame was omitted.
+# Use inputs retained at fitting time, including the recorded factor contrasts.
+.miFitResponse <- function(model) {
+  fit <- model$fit
+  if (!is.null(fit[["y"]])) return(as.numeric(fit[["y"]]))
+  if (!is.null(fit[["model"]])) return(as.numeric(stats::model.response(fit[["model"]])))
+  .miDeclarationError("Model ", model$id, " must retain its response for this comparison. Fit with model = TRUE or y = TRUE.")
+}
+
+.miFitDesign <- function(model) {
+  fit <- model$fit
+  if (!is.null(fit[["x"]])) return(fit[["x"]])
+  if (!is.null(fit[["model"]])) return(stats::model.matrix(fit$terms, fit[["model"]], contrasts.arg = fit$contrasts))
+  .miDeclarationError("Model ", model$id, " must retain its design for this comparison. Fit with model = TRUE or x = TRUE.")
+}
+
 .miJointRow <- function(model, reference, role) {
   fit <- model$fit
   id <- if (is.null(reference)) "" else reference$id
+  skip <- list(.miRole = "skip", .miHypothesisId = "", .miReferenceModelId = id,
+    .miTermIds = "[]", .miEstimates = "[]", .miCovariance = "[]",
+    .miLogLik = NA_real_, .miReferenceLogLik = NA_real_, .miTestDf = 0L)
+  if (identical(id, model$id) || (is.null(reference) && identical(unname(model$terms), "(Intercept)")))
+    return(skip)
+  response <- .miFitResponse(model)
   if (is.null(reference)) {
     # The native omnibus and first-block tests use an intercept-only (or zero)
     # baseline fitted to the same observations, weights and offsets.
-    frame <- stats::model.frame(fit)
-    baseline <- data.frame(y = stats::model.response(frame), w = rep(1, nrow(frame)), off = 0)
+    baseline <- data.frame(y = response, w = 1, off = 0)
     if (!is.null(fit$weights)) baseline$w <- fit$weights
     if (!is.null(fit$offset)) baseline$off <- fit$offset
     intercept <- "(Intercept)" %in% model$terms
@@ -283,12 +304,11 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   } else {
     referenceFit <- reference$fit
     tested <- setdiff(model$terms, reference$terms)
-    reduced <- stats::model.matrix(referenceFit)
-    full <- stats::model.matrix(fit)
+    reduced <- .miFitDesign(reference)
+    full <- .miFitDesign(model)
     if (!identical(rownames(reduced), rownames(full)))
       .miDeclarationError("The comparison fits must use the same observations.")
-    response <- function(x) as.numeric(stats::model.response(stats::model.frame(x)))
-    if (!identical(response(referenceFit), response(fit)))
+    if (!identical(.miFitResponse(reference), response))
       .miDeclarationError("The comparison fits must use the same response values.")
     # lm() represents omitted weights and offsets as NULL.
     sameValues <- function(x, y, default) {
@@ -318,9 +338,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   fullLL <- stats::logLik(fit)
   reducedLL <- stats::logLik(referenceFit)
   testDf <- attr(fullLL, "df") - attr(reducedLL, "df")
-  if (testDf == 0L) return(list(.miRole = "skip", .miHypothesisId = "", .miReferenceModelId = id,
-    .miTermIds = "[]", .miEstimates = "[]", .miCovariance = "[]",
-    .miLogLik = NA_real_, .miReferenceLogLik = NA_real_, .miTestDf = 0L))
+  if (testDf == 0L) return(skip)
   index <- match(tested, model$terms)
   covariance <- if (!length(index)) numeric() else if (length(index) == 1L) matrix(model$se[index]^2, 1L, 1L)
                 else stats::vcov(fit)[index, index, drop = FALSE]

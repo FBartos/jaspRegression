@@ -71,7 +71,9 @@ Both `setData()` and `addRows()` support model-backed tables. The summary binds 
 | `mi("F", ref = "first")` | Compare later models with the first displayed block. The first row has no comparison. |
 | `mi("F", ref = miModel("base"))` | Compare with a named registered fit. An undisplayed baseline can be registered with `id = "base", referenceOnly = TRUE`. |
 
-When a display option hides F Change but leaves associated df or p visible, keep the F declaration and pass `visible = options$fChange` to `addColumnInfo()`. The hypothesis remains available. Model comparisons use registered fit metadata even when the Coefficients table is hidden. A reference fit must use the same ordered observations, response, weights and offsets as the full fit. The adapter checks these inputs and nesting during capture. If nested factor terms are recoded, D2 can use the full and reference log-likelihoods and parameter-count difference. The coefficient rule requires that the hypothesis can be expressed by selected full-model coefficients equal to zero.
+When a display option hides F Change but leaves associated df or p visible, keep the F declaration and pass `visible = options$fChange` to `addColumnInfo()`. The hypothesis remains available. Model comparisons use registered fit metadata even when the Coefficients table is hidden.
+
+A reference fit must use the same ordered observations, response, weights and offsets as the full fit. For explicit comparisons, retain the default `lm()` model frame or fit with `x = TRUE, y = TRUE`. The adapter can then check the original inputs and nesting even if the caller has since edited the data. If nested factor terms are recoded, D2 can use the full and reference log-likelihoods and parameter-count difference. The coefficient rule requires that the hypothesis can be expressed by selected full-model coefficients equal to zero.
 
 ## What the runner configures
 

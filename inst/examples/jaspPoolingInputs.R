@@ -116,6 +116,21 @@ validateJaspPoolingDeclarations <- function(reference) {
     if (length(kept) >= 2L && identical(issues, tableIssues(kept))) break
   }
   audit$retained[kept] <- TRUE
+  # An invalid reference table may have no model registry. The signatures
+  # that are available must still agree, regardless of which run came first.
+  for (id in names(target$groups)) {
+    reference <- target$groups[[id]]
+    if (is.null(reference$error) || !is.null(reference$models)) next
+    registries <- lapply(runs, function(run) run$groups[[id]]$models)
+    known <- which(!vapply(registries, is.null, FALSE))
+    if (length(known) < 2L) next
+    anchor <- known[1L]
+    for (k in known[-1L]) {
+      if (!identical(registries[[anchor]], registries[[k]]))
+        stop("Imputations ", kept[anchor], " and ", kept[k], " have different known model signatures for ", id,
+             ". Supply a reference with the intended model registry.", call. = FALSE)
+    }
+  }
   # Complete-data identities apply across all retained runs, for healthy
   # tables only. Their availability cannot depend on the first retained run.
   badTables <- unique(unlist(lapply(runs, function(run) names(.jaspDeclarationIssues(run$groups))), use.names = FALSE))
@@ -285,7 +300,8 @@ validateJaspPoolingDeclarations <- function(reference) {
       .jaspImputationFailure("analysis", "The input table ", tableId, " failed to complete. ", reason)
     }
     row <- source$data[[markedRows[1L]]]
-    models <- row$.miModels
+    fields <- vapply(source$schema$fields, `[[`, "", "name")
+    models <- if (!".miModels" %in% fields) row[[".miModels"]]
     if (!is.null(models))
       models <- lapply(jsonlite::parse_json(.decodeJaspMetadataText(models)), .jaspPoolingNames, label = "model coefficient names")
     group <- list(models = models)
@@ -294,7 +310,6 @@ validateJaspPoolingDeclarations <- function(reference) {
       group$error <- referenceError
     } else {
       parsed <- tryCatch({
-        fields <- vapply(source$schema$fields, `[[`, "", "name")
         if (length(markedRows) != 1L || ".miPooling" %in% fields)
           stop("Expected exactly one hidden pooling descriptor.")
         source$data <- lapply(source$data, function(row) {
@@ -305,7 +320,7 @@ validateJaspPoolingDeclarations <- function(reference) {
           row
         })
         tables[[i]] <- source
-        .readJaspTableDeclarations(source, source$data[[markedRows[1L]]]$.miPooling, target$groups[[tableId]]$jobs)
+        .readJaspTableDeclarations(source, source$data[[markedRows[1L]]][[".miPooling"]], target$groups[[tableId]]$jobs)
       }, error = identity)
       if (inherits(parsed, "error")) {
         group$error <- conditionMessage(parsed)

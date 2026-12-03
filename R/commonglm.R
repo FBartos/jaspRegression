@@ -791,6 +791,8 @@
                               "residualCasewiseDiagnostic", "residualCasewiseDiagnosticType",
                               "residualCasewiseDiagnosticZThreshold",
                               "residualCasewiseDiagnosticCooksDistanceThreshold"))
+    if (!is.null(options$miPooling))
+      influenceTable$dependOn("miPooling")
     influenceTable$position <- position
     influenceTable$showSpecifiedColumnsOnly <- TRUE
     jaspResults[["influenceTable"]] <- influenceTable
@@ -892,7 +894,9 @@
     )
   }
 
-  if (options$residualCasewiseDiagnosticType == "cooksDistance")
+  if (isTRUE(options$miPooling))
+    index <- seq.int(nrow(influenceResData))
+  else if (options$residualCasewiseDiagnosticType == "cooksDistance")
     index <- which(abs(influenceResData[["cooksDistance"]]) > options$residualCasewiseDiagnosticCooksDistanceThreshold)
   else if (options$residualCasewiseDiagnosticType == "outliersOutside")
     index <- which(abs(influenceResData[["stdResidual"]]) > options$residualCasewiseDiagnosticZThreshold)

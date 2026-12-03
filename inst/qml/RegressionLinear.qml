@@ -165,7 +165,7 @@ Form
 			enabled: regressionMethod.currentValue === "enter" && !bootstrapping.checked && !optimizerSolution.checked && !optimizerPlot.checked
 		}
 
-		Common.OutlierComponent { id: outlierComponentt}
+		Common.OutlierComponent { id: outlierComponentt; allCasesForPooling: miPooling.checked }
 
 	}
 

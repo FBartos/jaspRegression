@@ -33,7 +33,7 @@ runs <- lapply(seq_len(imp$m), function(i) analyse(complete(imp, i)[measures]))
 
 cat("\nJASP\n")
 pooledAnalysis <- poolJaspAnalysis(runs, reference = poolingReference)
-pooled <- poolJaspResults(runs, reference = poolingReference)$pooledMeans
+pooled <- poolJaspResults(runs, reference = poolingReference)$descriptives$pooledMeans
 print(pooled)
 
 cat("\nmice\n")

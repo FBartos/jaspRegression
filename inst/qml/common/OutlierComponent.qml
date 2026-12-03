@@ -24,6 +24,7 @@ import JASP.Controls
 // All Analysis forms must be built with the From QML item
 Group
 {
+	property bool allCasesForPooling: false
 	title: qsTr("Residuals"); 
 	CheckBox 
 	{ 
@@ -41,6 +42,7 @@ Group
 		RadioButtonGroup
 		{
 			name: "residualCasewiseDiagnosticType"
+			visible: !allCasesForPooling
 			RadioButton
 			{	
 				value: "outliersOutside"; label: qsTr("Std. residual >"); checked: true
@@ -55,6 +57,7 @@ Group
 			}
 			RadioButton { value: "allCases"; label: qsTr("All")								}
 		}
+		Text { text: qsTr("All cases"); visible: allCasesForPooling }
 
 		Group
 		{

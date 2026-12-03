@@ -1,14 +1,15 @@
 # Prototype of jaspBase's table API. See examples/mi-pooling.md for the port.
-mi <- function(stat, id = NULL, pool = NULL, test = NULL, ref = NULL, level = NULL) {
-  list(stat = stat, id = id, pool = pool, test = test, ref = ref, level = level)
+mi <- function(stat, term = NULL, pool = NULL, test = NULL, ref = NULL, level = NULL, adjusted = NULL) {
+  list(stat = stat, term = term, pool = pool, test = test, ref = ref, level = level, adjusted = adjusted)
 }
 
 miModel <- function(id) structure(id, class = "miModelReference")
 
 # Both toggle directions must invalidate the tables' hidden metadata, including
 # tables created while capture is off. Leave the underlying model cache alone.
-miCapture <- function(parent, option) {
+miCapture <- function(parent, option, enabled) {
   attr(parent, "miCaptureOption") <- option
+  attr(parent, "miCaptureEnabled") <- isTRUE(enabled)
   parent
 }
 
@@ -44,29 +45,40 @@ registerMiModel <- function(parent, id, fit, label = id, weights = NULL, referen
 # still use the unmodified jaspBase constructor and its original defaults.
 createJaspTable <- function(..., parent = NULL) {
   if (is.null(parent)) return(jaspBase::createJaspTable(...))
-  table <- .miTable$new(..., models = attr(parent, "miModels", exact = TRUE))
+  models <- attr(parent, "miModels", exact = TRUE)
   option <- attr(parent, "miCaptureOption", exact = TRUE)
+  table <- .miTable$new(..., models = models, capture = is.null(option) || isTRUE(attr(parent, "miCaptureEnabled", exact = TRUE)))
   if (!is.null(option)) table$dependOn(option)
   table
 }
 
 .miTable <- R6::R6Class("miTable", inherit = jaspBase:::jaspTableR, cloneable = FALSE,
   private = list(models = NULL, annotations = list(), plan = NULL, contrasts = NULL,
-    contrastStarted = FALSE, designMatrices = list(),
-    markContrasts = function(data) {
-      n <- if (is.data.frame(data)) nrow(data) else 1L
-      if (private$contrastStarted || !n) return(data)
-      descriptor <- tryCatch(.miContrastDescriptor(private$annotations, private$contrasts),
+    capture = FALSE, started = FALSE, markerDeclared = FALSE, scaledCrossproduct = NULL,
+    plain = function() {
+      roles <- vapply(private$annotations, `[[`, "", "stat")
+      private$capture && length(roles) && !"model" %in% roles
+    },
+    markPlainRows = function(data) {
+      batch <- !is.data.frame(data) && is.null(names(data))
+      n <- if (is.data.frame(data)) nrow(data) else if (batch) length(data) else 1L
+      if (private$started || !n) return(data)
+      descriptor <- tryCatch(
+        if (is.null(private$contrasts)) .miPlainDescriptor(private$annotations)
+        else .miContrastDescriptor(private$annotations, private$contrasts),
         jaspMiDeclarationError = function(e) as.character(jsonlite::toJSON(
           list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)))
-      self$addColumnInfo(name = ".miPooling", type = "string")
-      data$.miPooling <- c(descriptor, rep("", n - 1L))
-      private$contrastStarted <- TRUE
+      if (!private$markerDeclared) self$addColumnInfo(name = ".miPooling", type = "string")
+      private$markerDeclared <- TRUE
+      if (batch) data[[1L]]$.miPooling <- descriptor
+      else data$.miPooling <- c(descriptor, rep("", n - 1L))
+      private$started <- TRUE
       data
     }),
   public = list(
-    initialize = function(..., models = NULL) {
+    initialize = function(..., models = NULL, capture = FALSE) {
       super$initialize(...)
+      private$capture <- capture
       private$models <- models
     },
     addColumnInfo = function(name = NULL, ..., mi = NULL, visible = TRUE) {
@@ -74,44 +86,21 @@ createJaspTable <- function(..., parent = NULL) {
       if (!is.null(mi)) private$annotations[[name]] <- mi
       invisible(NULL)
     },
-    mi = function(family = NULL, adjust = "none", null = 0, model = NULL, scaledCrossproduct = NULL) {
-      if (is.null(model)) {
-        private$contrasts <- list(family = family, adjust = adjust, null = null)
-      } else if (!is.null(private$models)) {
-        # Evaluate the attachment only when capture is enabled. The registry
-        # already records coefficient order, so only one triangle is saved.
-        labels <- vapply(private$models, `[[`, "", "label")
-        fit <- private$models[[match(model, labels)]]
-        g <- scaledCrossproduct
-        if (is.matrix(g) && identical(rownames(g), names(fit$beta)) &&
-            identical(colnames(g), names(fit$beta)) && isSymmetric(unname(g)))
-          private$designMatrices[[model]] <- as.character(jsonlite::toJSON(g[lower.tri(g, diag = TRUE)], digits = I(17)))
-      }
+    mi = function(family = NULL, adjust = "none", null = 0, scaledCrossproduct = NULL) {
+      if (!is.null(scaledCrossproduct)) private$scaledCrossproduct <- scaledCrossproduct
+      else private$contrasts <- list(family = family, adjust = adjust, null = null)
     },
     setData = function(data) {
-      if (!is.null(private$contrasts)) {
-        private$contrastStarted <- FALSE
-        data <- private$markContrasts(data)
+      if (private$plain()) {
+        private$started <- FALSE
+        data <- private$markPlainRows(data)
       }
       super$setData(data)
     },
     addRows = function(rows, rowNames = NULL, miKey = NULL) {
-      if (!is.null(private$contrasts))
-        return(super$addRows(private$markContrasts(rows), rowNames))
+      if (private$plain()) return(super$addRows(private$markPlainRows(rows), rowNames))
       if (!is.null(private$models)) {
-        if (any(vapply(private$annotations, function(a) identical(a$stat, "mean"), FALSE))) {
-          if (NROW(rows) && is.null(private$plan)) {
-            private$plan <- tryCatch(.miDescriptivesDescriptor(private$annotations),
-              jaspMiDeclarationError = function(e) as.character(jsonlite::toJSON(
-                list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)))
-            super$addColumnInfo(name = ".miPooling", type = "string")
-            if (is.data.frame(rows)) rows$.miPooling <- c(private$plan, rep("", nrow(rows) - 1L))
-            else if (!is.null(names(rows))) rows$.miPooling <- private$plan
-            else rows[[1L]]$.miPooling <- private$plan
-          }
-          return(super$addRows(rows, rowNames))
-        }
-        design <- any(vapply(private$annotations, function(a) identical(a$stat, "eigenvalue"), FALSE))
+        design <- !is.null(private$scaledCrossproduct)
         if (is.data.frame(rows) && !design) {
           if (length(miKey) != nrow(rows)) stop("Supply one pooling row key per data frame row.")
           for (i in seq_len(nrow(rows)))
@@ -120,7 +109,7 @@ createJaspTable <- function(..., parent = NULL) {
         }
         first <- is.null(private$plan)
         if (first) {
-          private$plan <- tryCatch(.miTablePlan(private$annotations, private$models),
+          private$plan <- tryCatch(.miTablePlan(private$annotations, private$models, private$scaledCrossproduct),
             jaspMiDeclarationError = function(e) {
               # Ordinary tables still fill when their pooling declaration fails.
               marker <- jsonlite::toJSON(list(version = 3L, error = conditionMessage(e)), auto_unbox = TRUE)
@@ -139,8 +128,7 @@ createJaspTable <- function(..., parent = NULL) {
             if (length(unique(label)) != 1L || is.null(block))
               stop("A collinearity block must identify one registered model.")
             rows$.miModelId <- block$id
-            gram <- private$designMatrices[[label[1L]]]
-            rows$.miGram <- c(if (is.null(gram)) "" else gram, rep("", nrow(rows) - 1L))
+            rows$.miGram <- c(block$gram, rep("", nrow(rows) - 1L))
           } else {
             if (is.null(block)) stop("Unregistered model in pooling table: ", label)
             key <- if (is.null(miKey)) "" else as.character(miKey)
@@ -213,49 +201,79 @@ createJaspTable <- function(..., parent = NULL) {
   stop(errorCondition(paste0(...), class = "jaspMiDeclarationError", call = NULL))
 }
 
-.miDescriptivesDescriptor <- function(annotations) {
-  for (a in annotations) {
-    if (any(!vapply(a[setdiff(names(a), "stat")], is.null, FALSE)))
-      .miDeclarationError("Descriptive columns take a single pooling role.")
-  }
+.miGenericRecipes <- function(annotations, keys, carry, labels, identity = NULL, expectedKeys = NULL) {
+  generic <- Filter(function(a) identical(a$stat, "gen"), annotations)
+  lapply(names(generic), function(field) {
+    a <- generic[[field]]
+    method <- if (is.null(a$pool)) "mean" else a$pool
+    if (!is.character(method) || length(method) != 1L || !method %in% c("mean", "rms", "common") ||
+        any(!vapply(a[setdiff(names(a), c("stat", "pool"))], is.null, FALSE)))
+      .miDeclarationError("gen accepts mean, rms or common on column ", field, ".")
+    rule <- switch(method, mean = "meanPoint", rms = "rmsPoint", common = "commonValue")
+    display <- list(labels = labels, cells = setNames(list(field), field))
+    recipe <- list(id = field, rule = rule, keys = keys, carry = carry,
+                   inputs = list(estimate = field), columns = setNames(list("estimate"), field), display = display)
+    recipe$identity <- identity
+    recipe$expectedKeys <- expectedKeys
+    recipe
+  })
+}
+
+# Plain tables use their own ID columns. A sample mean with SE and N adds
+# Rubin inference alongside any independently declared descriptive columns.
+.miPlainDescriptor <- function(annotations) {
   roles <- vapply(annotations, `[[`, "", "stat")
-  if (anyDuplicated(roles) || !setequal(roles, c("id", "n", "mean", "sd", "se")))
-    .miDeclarationError("Descriptives requires variable, N, mean, SD and SE columns.")
-  col <- setNames(names(roles), roles)
-  output <- function(id, rule, inputs, columns, note = NULL) {
-    display <- list(labels = list(col[["id"]]), cells = as.list(setNames(names(columns), names(columns))))
-    if (!is.null(note)) display$note <- note
-    list(id = id, rule = rule, keys = col[["id"]], carry = list(variable = col[["id"]]),
-         inputs = inputs, columns = as.list(columns), display = display)
+  keys <- names(roles)[roles == "id"]
+  special <- roles[!roles %in% c("id", "gen")]
+  if (!length(keys) || (length(special) && (anyDuplicated(special) || !setequal(special, c("mean", "n", "se")))))
+    .miDeclarationError("Supply row IDs and generic summaries, or a sample mean with its SE and N.")
+  for (a in annotations[roles != "gen"])
+    if (any(!vapply(a[setdiff(names(a), "stat")], is.null, FALSE)))
+      .miDeclarationError("Unexpected option on a descriptive or ID column.")
+  carry <- as.list(setNames(keys, keys))
+  labels <- as.list(keys)
+  outputs <- .miGenericRecipes(annotations, keys, carry, labels)
+  if (length(special)) {
+    col <- setNames(names(special), special)
+    means <- col[c("mean", "se")]
+    output <- function(id, rule, inputs, columns) {
+      fields <- names(columns)
+      list(id = id, rule = rule, inputs = inputs, columns = as.list(columns), keys = keys, carry = carry,
+           display = list(labels = labels, cells = as.list(setNames(fields, fields))))
+    }
+    outputs <- c(list(
+      output("descriptiveMeans", "sampleMean", list(estimate = col[["mean"]], stdError = col[["se"]], n = col[["n"]]),
+             setNames(c("estimate", "se"), means)),
+      output("descriptiveN", "commonValue", list(estimate = col[["n"]]), setNames("estimate", col[["n"]]))
+    ), outputs)
   }
-  .jaspPoolingDescriptor(
-    output("descriptiveMeans", "sampleMean", list(estimate = col[["mean"]], stdError = col[["se"]], n = col[["n"]]),
-           setNames(c("estimate", "se"), col[c("mean", "se")])),
-    output("descriptiveSD", "rmsPoint", list(estimate = col[["sd"]]), setNames("estimate", col[["sd"]]),
-           "SD is the square root of the average completed-data sample variance."),
-    output("descriptiveN", "commonValue", list(estimate = col[["n"]]), setNames("estimate", col[["n"]])))
+  if (!length(outputs)) .miDeclarationError("The table has no declared pooling outputs.")
+  do.call(.jaspPoolingDescriptor, outputs)
 }
 
 # The analysis has already computed a scalar estimate, SE and df per contrast.
 # A single table is one declared family. Its keys come from unrounded row IDs.
 .miContrastDescriptor <- function(annotations, family) {
+  generic <- vapply(annotations, function(a) identical(a$stat, "gen"), FALSE)
+  points <- annotations[generic]
+  annotations <- annotations[!generic]
   valid <- vapply(annotations, function(a) is.list(a) && is.character(a$stat) &&
                     length(a$stat) == 1L && !is.na(a$stat) &&
-                    all(vapply(a[intersect(names(a), c("pool", "ref", "test", "id"))], is.null, FALSE)), FALSE)
+                    all(vapply(a[intersect(names(a), c("pool", "ref", "test", "term", "adjusted"))], is.null, FALSE)), FALSE)
   if (!all(valid)) .miDeclarationError("Invalid scalar contrast column declaration.")
   roles <- vapply(annotations, `[[`, "", "stat")
-  required <- c("contrast", "coef", "se", "df")
+  required <- c("id", "coef", "se", "df")
   if (anyDuplicated(roles[roles != "id"]) || !all(required %in% roles) ||
-      !all(roles %in% c(required, "id", "t", "p", "lower", "upper")))
+      !all(roles %in% c(required, "t", "p", "lower", "upper")))
     .miDeclarationError("Scalar contrasts require contrast, coefficient, SE and df column roles.")
   if (!is.character(family$family) || length(family$family) != 1L || is.na(family$family) || !nzchar(family$family) ||
       !is.numeric(family$null) || length(family$null) != 1L || !is.finite(family$null) ||
       length(family$adjust) != 1L || !family$adjust %in% c("none", "holm", "hommel", "bonferroni"))
     .miDeclarationError("Invalid scalar contrast family, null value, or p-value adjustment.")
   col <- function(role) names(roles)[roles == role]
-  keys <- names(roles)[roles %in% c("id", "contrast")]
+  keys <- names(roles)[roles == "id"]
   statistics <- c(coef = "estimate", se = "se", df = "df", t = "t", p = "p", lower = "lower", upper = "upper")
-  cols <- roles[!roles %in% c("id", "contrast")]
+  cols <- roles[roles != "id"]
   display <- list(labels = as.list(keys), cells = as.list(setNames(names(cols), names(cols))))
   if ("lower" %in% roles) display$confLevel <- annotations[[col("lower")]]$level
   notes <- character()
@@ -265,27 +283,31 @@ createJaspTable <- function(..., parent = NULL) {
     notes <- c(notes, sprintf("Pooled p-values use %s adjustment within %s.", family$adjust, family$family))
   }
   if (length(notes)) display$note <- paste(notes, collapse = " ")
-  .jaspPoolingDescriptor(list(id = family$family, rule = "rubinScalar", keys = keys, contrast = family,
+  carry <- as.list(setNames(keys, keys))
+  contrast <- list(id = family$family, rule = "rubinScalar", keys = keys, contrast = family,
     inputs = list(estimate = col("coef"), stdError = col("se"), completeDf = col("df")),
-    carry = as.list(setNames(keys, keys)), columns = as.list(setNames(unname(statistics[cols]), names(cols))),
-    display = display))
+    carry = carry, columns = as.list(setNames(unname(statistics[cols]), names(cols))), display = display)
+  do.call(.jaspPoolingDescriptor, c(list(contrast), .miGenericRecipes(points, keys, carry, as.list(keys))))
 }
 
 # Compile annotations into the branch's existing v3 wire format. All column
 # bindings below come from the declarations, including the display targets.
-.miTablePlan <- function(annotations, models) {
+.miTablePlan <- function(annotations, models, scaledCrossproduct = NULL) {
   for (field in names(annotations)) {
     a <- annotations[[field]]
     if (!is.list(a) || anyDuplicated(names(a)) ||
-        !all(names(a) %in% c("stat", "id", "pool", "test", "ref", "level")) ||
+        !all(names(a) %in% c("stat", "term", "pool", "test", "ref", "level", "adjusted")) ||
         !is.character(a$stat) || length(a$stat) != 1L || is.na(a$stat))
       .miDeclarationError("Invalid pooling role on column ", field, ".")
-    if (!is.null(a$id) && (!is.character(a$id) || length(a$id) != 1L || is.na(a$id) || !nzchar(a$id)))
-      .miDeclarationError("Invalid estimate family on column ", field, ".")
+    if (!is.null(a$term) && (!a$stat %in% c("covariance", "varianceProportion") ||
+        !is.character(a$term) || length(a$term) != 1L || is.na(a$term) || !nzchar(a$term)))
+      .miDeclarationError("Invalid coefficient coordinate on column ", field, ".")
+    if (!is.null(a$adjusted) && (a$stat != "R2" || !is.logical(a$adjusted) || length(a$adjusted) != 1L || is.na(a$adjusted)))
+      .miDeclarationError("Only R2 accepts a logical adjusted option: ", field, ".")
     if (!is.null(a$level) && (!a$stat %in% c("lower", "upper") || !is.numeric(a$level) ||
         length(a$level) != 1L || !is.finite(a$level) || a$level <= 0 || a$level >= 1))
       .miDeclarationError("Invalid confidence level on column ", field, ".")
-    if (!is.null(a$pool) && !(identical(a$stat, "coef") && !is.null(a$id) && identical(a$pool, "mean")))
+    if (!is.null(a$pool) && a$stat != "gen")
       .miDeclarationError("Unsupported pooling rule on column ", field, ".")
     if ((!is.null(a$ref) || !is.null(a$test)) && a$stat != "F")
       .miDeclarationError("Only an F column accepts a comparison in this mock: ", field, ".")
@@ -293,10 +315,11 @@ createJaspTable <- function(..., parent = NULL) {
       .miDeclarationError("Invalid test or conflicting comparison on column ", field, ".")
   }
   stat <- vapply(annotations, `[[`, "", "stat")
-  if ("eigenvalue" %in% stat) return(.miDesignPlan(annotations, models))
+  if (!is.null(scaledCrossproduct)) return(.miDesignPlan(annotations, models, scaledCrossproduct))
   if ("covariance" %in% stat) return(.miCovariancePlan(annotations, models))
-  primary <- vapply(annotations, function(a) is.null(a$id), FALSE)
-  columns <- setNames(names(stat)[primary], stat[primary])
+  fitFields <- names(stat)[stat == "R2"]
+  independent <- stat %in% c("gen", "R2")
+  columns <- setNames(names(stat)[!independent], stat[!independent])
   if (anyDuplicated(names(columns))) .miDeclarationError("Ambiguous primary pooling column.")
   col <- function(role) {
     if (!role %in% names(columns)) .miDeclarationError("Missing pooling column role: ", role)
@@ -304,16 +327,15 @@ createJaspTable <- function(..., parent = NULL) {
   }
   modelCol <- col("model")
   displayed <- Filter(function(m) !m$referenceOnly, models)
-  coefficient <- "term" %in% stat
-  anova <- "anovaRow" %in% stat
-  labels <- as.list(unname(columns[names(columns) %in% c("model", "term", "anovaRow")]))
+  coefficient <- "coef" %in% stat
+  anova <- "F" %in% stat && identical(annotations[[col("F")]]$test, "overall")
+  labels <- as.list(unname(columns[names(columns) %in% c("model", "id")]))
   Fspec <- if ("F" %in% stat) annotations[[col("F")]]
-  supported <- if (coefficient) c("model", "term", "coef", "se", "t", "df", "p", "lower", "upper") else
-    if (anova) c("model", "anovaRow", "sumSquares", "df", "meanSquares", "F", "p") else
-      c("model", "R", "R2", "adjustedR2", "rmse", "F", "df1", "df2", "p")
+  supported <- if (coefficient) c("model", "id", "gen", "coef", "se", "t", "df", "p", "lower", "upper") else
+    if (anova) c("model", "id", "gen", "df", "F", "p") else
+      c("model", "R", "R2", "gen", "F", "df1", "df2", "p")
   unknown <- setdiff(stat, supported)
   if (length(unknown)) .miDeclarationError("Unsupported pooling column role: ", unknown[1L])
-  if (anova && !identical(Fspec$test, "overall")) .miDeclarationError("Expected an overall ANOVA test.")
   role <- if (anova) "overall" else "blockChange"
   if (anova) displayed <- Filter(function(m) length(setdiff(m$terms, "(Intercept)")) > 0L, displayed)
 
@@ -324,6 +346,7 @@ createJaspTable <- function(..., parent = NULL) {
       rows <- lapply(m$terms, function(term) c(common, list(.miTermId = term)))
       return(setNames(rows, names(m$beta)))
     }
+    if (is.null(Fspec)) return(list(common))
     reference <- if (!anova) .miReference(Fspec$ref, i, displayed, models)
     joint <- .miJointRow(m, reference, role)
     if (!anova) return(list(c(common, joint)))
@@ -346,8 +369,9 @@ createJaspTable <- function(..., parent = NULL) {
     setNames(names(x), unname(x))
   }
   recipes <- list()
+  carry <- list(model = modelCol, modelId = ".miModelId")
   if (coefficient) {
-    carry <- list(model = modelCol, modelId = ".miModelId", name = col("term"), termId = ".miTermId")
+    carry <- c(carry, list(name = col("id"), termId = ".miTermId"))
     cells <- bindings(c("coef", "se", "t", "p", "lower", "upper"))
     outputs <- c(setNames("estimate", col("coef")), setNames("se", col("se")),
                  t = "t", df = "df", p = "p", lower = "lower", upper = "upper")
@@ -358,77 +382,69 @@ createJaspTable <- function(..., parent = NULL) {
                      outputs, cells, carry = carry)
     if ("lower" %in% stat) scalar$display$confLevel <- annotations[[col("lower")]]$level
     recipes <- list(scalar)
-    for (field in names(annotations)[!primary]) {
-      a <- annotations[[field]]
-      if (!identical(a$stat, "coef") || !identical(a$pool, "mean"))
-        .miDeclarationError("The secondary estimate requires an explicit point-mean rule.")
-      recipes[[a$id]] <- recipe(a$id, "meanPoint", list(estimate = field), setNames("estimate", field),
-                                 setNames(field, field), carry = carry)
-    }
   } else {
-    eligible <- Filter(function(row) identical(row$.miRole, role), rows)
-    inputs <- list(termIds = ".miTermIds", estimates = ".miEstimates", covariance = ".miCovariance",
-                   completeDf = ".miCompleteDf", full = ".miLogLik", reduced = ".miReferenceLogLik", testDf = ".miTestDf")
-    joint <- recipe(role, "modelComparison", inputs,
-                    c(F = "F", df1 = "df1", df2 = "df2", p = "p", method = "method"),
-                    bindings(c("F", "df1", "df2", "p")), selected = eligible, by = ".miHypothesisId",
-                    carry = list(model = modelCol, modelId = ".miModelId", hypothesisId = ".miHypothesisId",
-                                 referenceModelId = ".miReferenceModelId"),
-                    identity = c(".miModelId", ".miReferenceModelId"))
-    joint$where <- list(field = ".miRole", value = role)
-    joint$identity <- c(joint$identity, ".miTestDf")
-    if (anova) {
-      df <- col("df")
-      joint$display$cells[[df]] <- "df1"
-      joint$display$related <- list(list(where = list(field = ".miRow", value = "residual"),
-                                         by = list(.miModelId = "modelId"), cells = setNames(list("df2"), df)))
-    }
-    recipes <- list(joint)
-    if (anova) {
-      for (statistic in c("sumSquares", "meanSquares")) {
-        field <- col(statistic)
-        point <- recipe(statistic, "meanPoint", list(estimate = field), setNames("estimate", field),
-                        setNames(field, field), carry = list(modelId = ".miModelId", row = ".miRow"),
-                        identity = c(".miCompleteDf", df))
-        point$display$note <- "SS and MS are averages across imputations. The df on the Residual row is the denominator df for the pooled F test."
-        recipes[[statistic]] <- point
+    if (!is.null(Fspec)) {
+      eligible <- Filter(function(row) identical(row$.miRole, role), rows)
+      inputs <- list(termIds = ".miTermIds", estimates = ".miEstimates", covariance = ".miCovariance",
+                     completeDf = ".miCompleteDf", full = ".miLogLik", reduced = ".miReferenceLogLik", testDf = ".miTestDf")
+      joint <- recipe(role, "modelComparison", inputs,
+                      c(F = "F", df1 = "df1", df2 = "df2", p = "p", method = "method"),
+                      bindings(c("F", "df1", "df2", "p")), selected = eligible, by = ".miHypothesisId",
+                      carry = list(model = modelCol, modelId = ".miModelId", hypothesisId = ".miHypothesisId",
+                                   referenceModelId = ".miReferenceModelId"),
+                      identity = c(".miModelId", ".miReferenceModelId"))
+      joint$where <- list(field = ".miRole", value = role)
+      joint$identity <- c(joint$identity, ".miTestDf")
+      if (anova) {
+        df <- col("df")
+        joint$display$cells[[df]] <- "df1"
+        joint$display$related <- list(list(where = list(field = ".miRow", value = "residual"),
+                                           by = list(.miModelId = "modelId"), cells = setNames(list("df2"), df)))
+        joint$display$note <- "The df on the Residual row is the denominator df for the pooled F test."
       }
+      recipes <- list(joint)
+    }
+    if (anova) {
+      carry <- list(modelId = ".miModelId", row = ".miRow")
       total <- recipe("totalDf", "commonValue", list(estimate = df), setNames("estimate", df),
                       setNames(df, df), by = ".miModelId",
                       selected = Filter(function(r) r$.miRow == "total", rows))
       total$where <- list(field = ".miRow", value = "total")
       recipes$totalDf <- total
     } else {
-      carry <- list(model = modelCol, modelId = ".miModelId")
-      point <- function(id, rule, statistic) {
-        field <- col(statistic)
-        recipe(id, rule, list(estimate = field), setNames("estimate", field), setNames(field, field), carry = carry)
-      }
-      if ("rmse" %in% stat) recipes$rmse <- point("residualScale", "rmsPoint", "rmse")
+      adjustedFlags <- vapply(annotations[fitFields], function(a) isTRUE(a$adjusted), FALSE)
+      if (anyDuplicated(adjustedFlags) || ("R" %in% stat && !any(!adjustedFlags)))
+        .miDeclarationError("Use at most one raw and one adjusted R2 column. Model R requires raw R2.")
       if (all(vapply(displayed, `[[`, FALSE, "fisherR2"))) {
-        if ("R2" %in% stat) {
-          fit <- bindings(c("R", "R2"))
-          recipes$fit <- recipe("modelFit", "fisherR2", list(R2 = col("R2")), fit,
-                                setNames(names(fit), names(fit)), carry = carry)
+        for (field in fitFields) {
+          adjusted <- isTRUE(annotations[[field]]$adjusted)
+          outputs <- setNames("R2", field)
+          if (!adjusted && "R" %in% stat) outputs[col("R")] <- "R"
+          id <- if (adjusted) "adjustedFit" else "modelFit"
+          rule <- if (adjusted) "adjustedFisherR2" else "fisherR2"
+          recipes[[id]] <- recipe(id, rule, list(estimate = field), outputs,
+                                  setNames(names(outputs), names(outputs)), carry = carry)
         }
-        if ("adjustedR2" %in% stat)
-          recipes$adjusted <- point("adjustedFit", "adjustedFisherR2", "adjustedR2")
       }
     }
   }
+  genIdentity <- c(".miCompleteDf", if (anova) col("df"))
+  recipes <- c(recipes, .miGenericRecipes(annotations, keys, carry, labels, genIdentity,
+                                           lapply(rows, function(row) unname(row[keys]))))
   hidden <- unique(c(".miPooling", ".miModels", unlist(lapply(rows, names), use.names = FALSE)))
   list(blocks = blocks, modelColumn = modelCol, hidden = hidden,
        descriptor = do.call(.jaspPoolingDescriptor, unname(recipes)))
 }
 
-.miDesignPlan <- function(annotations, models) {
+.miDesignPlan <- function(annotations, models, scaledCrossproduct) {
+  if (!is.function(scaledCrossproduct)) .miDeclarationError("Supply a function of the fit for scaledCrossproduct.")
   roles <- vapply(annotations, `[[`, "", "stat")
   props <- roles == "varianceProportion"
   required <- c("model", "id", "eigenvalue", "conditionIndex")
   if (anyDuplicated(roles[!props]) || !setequal(roles[!props], required))
     .miDeclarationError("Collinearity requires model, dimension ID, eigenvalue and condition-index columns.")
   fields <- setNames(names(roles)[!props], roles[!props])
-  terms <- vapply(annotations[props], function(a) if (is.null(a$id)) "" else a$id, "")
+  terms <- vapply(annotations[props], function(a) if (is.null(a$term)) "" else a$term, "")
   if (any(!nzchar(terms)) || anyDuplicated(terms))
     .miDeclarationError("Variance-proportion columns require distinct coefficient IDs.")
   displayed <- Filter(function(m) !m$referenceOnly && any(m$terms != "(Intercept)"), models)
@@ -446,7 +462,17 @@ createJaspTable <- function(..., parent = NULL) {
                         cells = as.list(setNames(names(columns), names(columns)))))
   })
   names(displayed) <- vapply(displayed, `[[`, "", "label")
-  list(blocks = displayed, modelColumn = fields[["model"]], hidden = c(".miPooling", ".miModels", ".miModelId", ".miGram"),
+  blocks <- lapply(displayed, function(m) {
+    # A failed attachment affects only the combined-design result for this block.
+    gram <- tryCatch({
+      g <- scaledCrossproduct(m$fit)
+      if (!is.matrix(g) || !identical(rownames(g), names(m$beta)) ||
+          !identical(colnames(g), names(m$beta)) || !isSymmetric(unname(g))) ""
+      else as.character(jsonlite::toJSON(g[lower.tri(g, diag = TRUE)], digits = I(17)))
+    }, error = function(e) "")
+    list(id = m$id, gram = gram)
+  })
+  list(blocks = blocks, modelColumn = fields[["model"]], hidden = c(".miPooling", ".miModels", ".miModelId", ".miGram"),
        descriptor = do.call(.jaspPoolingDescriptor, unname(recipes)))
 }
 
@@ -455,11 +481,11 @@ createJaspTable <- function(..., parent = NULL) {
 .miCovariancePlan <- function(annotations, models) {
   roles <- vapply(annotations, `[[`, "", "stat")
   modelCol <- names(roles)[roles == "model"]
-  termCol <- names(roles)[roles == "term"]
+  termCol <- names(roles)[roles == "id"]
   fields <- annotations[roles == "covariance"]
   if (length(modelCol) != 1L || length(termCol) != 1L || length(fields) + 2L != length(roles))
     .miDeclarationError("A covariance table requires model and term IDs and named covariance columns.")
-  columnTerms <- vapply(fields, function(a) if (is.null(a$id)) "" else a$id, "")
+  columnTerms <- vapply(fields, function(a) if (is.null(a$term)) "" else a$term, "")
   if (any(!nzchar(columnTerms)) || anyDuplicated(columnTerms))
     .miDeclarationError("Covariance columns require distinct coefficient IDs.")
   displayed <- Filter(function(m) !m$referenceOnly, models)

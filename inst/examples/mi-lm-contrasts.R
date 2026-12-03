@@ -18,7 +18,7 @@ analyse <- function(dat, options = contrastOptions) {
   native <- jaspBase:::create_cpp_jaspResults("Age contrasts at BMI 25", NULL)
   results <- jaspBase:::jaspResultsR$new(native)
   table <- createJaspTable("Age contrasts at BMI 25", parent = results)
-  table$addColumnInfo(name = "contrast", type = "string", mi = mi("contrast"))
+  table$addColumnInfo(name = "contrast", type = "string", mi = mi("id"))
   table$addColumnInfo(name = "estimate", type = "number", mi = mi("coef"))
   table$addColumnInfo(name = "SE",       type = "number", mi = mi("se"))
   table$addColumnInfo(name = "df",       type = "number", mi = mi("df"))
@@ -39,7 +39,7 @@ reference <- jaspPoolingReference(analyse(referenceData))
 validateJaspPoolingDeclarations(reference)
 datasets <- mice::complete(imp, "all")
 runs <- lapply(datasets, analyse)
-pooled <- poolJaspResults(runs, reference)[[tableId]]
+pooled <- poolJaspResults(runs, reference)[[tableId]][[tableId]]
 pooledAnalysis <- poolJaspAnalysis(runs, reference)
 print(pooled, row.names = FALSE)
 

@@ -32,23 +32,21 @@ Start with `poolJaspAnalysis()` in [poolJaspResults.R](../inst/examples/poolJasp
 
 In the rules file, start with `rubinScalar` for a coefficient and its SE. For an omnibus or model-change test, follow `jointZero` into `.poolJaspJoint()`: one tested coefficient uses the squared pooled t, and several use finite-df D1 with their covariance. The descriptive and Fisher-scale rules follow in their own sections.
 
-## Supported `mi(stat)` roles
+## Choosing a column annotation
 
-Use these names in column declarations. A role identifies the quantity or its display destination. The table recipe selects the rule using the surrounding columns and model attachment. The executable rule definitions and input checks live in [jaspPoolingRules.R](../inst/examples/jaspPoolingRules.R).
-
-| Column roles | Pooling rule | Required inputs and assumptions |
+| What the column contains | Declaration | Common uses and required inputs |
 |---|---|---|
-| `model`, `id`, `term`, `contrast`, `anovaRow` | Identify rows, groups or positions | Stable model, variable, coefficient, contrast, dimension or ANOVA row within the same ordered layout. Values are carried through. |
-| `coef`, `se` with `t`, `df`, `p`, `lower`, `upper` | Scalar Rubin with Barnard–Rubin df | Same signed estimand and scale, finite estimate, positive within-fit SE and common positive complete-data df. Coefficients use registered model df. Contrast tables supply their own `df` column. Inference is recomputed from pooled uncertainty. A contrast family can declare its null and p adjustment. |
-| `coef` with `id` and `pool = "mean"` | Arithmetic mean | Secondary point estimate on a common scale, currently the displayed standardized slope. Provides no sampling uncertainty. |
-| `F`, `df1`, `df2`, `p`. ANOVA also uses `df` | Model comparison | Same nested hypothesis and restrictions. Default uses the signed estimate and SE for one restriction or the tested vector and covariance for D1. Likelihood D2 needs comparable full/reduced maximized log-likelihoods and restriction count. |
-| `R`, `R2`, `adjustedR2` | Fisher-scale point pooling | Multiple R and unadjusted R² use the full model’s R². Adjusted R² uses its own signed-root transform. The adapter enables these rules for unweighted intercept models. |
-| `n`, `mean`, `sd`, `se` | Common N, scalar Rubin mean/SE, root-mean-square SD | Same variable and N in each run, sample mean and its sampling SE, df = N − 1. SD summarizes the mean within-imputation sample variance. |
-| `sumSquares`, `meanSquares`, `rmse` | Arithmetic mean for SS/MS, root mean square for RMSE | Same model and ANOVA component or residual scale. The total-row `df` uses the common-value rule. These are descriptive quantities. |
-| `covariance` with coefficient `id` | Rubin total covariance | Within-fit covariance and matching named coefficient estimates across imputations. Fit and coefficient order must align. |
-| `eigenvalue`, `conditionIndex`, `varianceProportion` with coefficient `id` on each proportion | Combined-design decomposition | One scaled design cross-product per model and imputation, with the same coefficient coordinates and scaling. Dimension uses the existing `id` role. |
+| A row or model identifier | `mi("id")`, `mi("model")` | Use `id` for variables, terms, contrasts, ANOVA row types or dimensions. Multiple ID columns form a composite key in a plain table. `model` links a displayed block to its registered fit. |
+| A descriptive point summary | `mi("gen")` | Average the same quantity across retained imputations. SS, MS and standardized slopes use this declaration. Use `pool = "rms"` for SD or RMSE (average on the variance scale), and `pool = "common"` for an invariant value. The declaration can be repeated for any number of columns. |
+| A scalar estimate with uncertainty | `mi("coef")`, `mi("se")` | Rubin pooling uses the estimate, within-fit SE and complete-data df. The same `t`, `df`, `p`, `lower` and `upper` roles place the recomputed results. A contrast table can additionally declare its family, null and adjustment. Descriptive sample means use `mean`, `se` and `n` because their complete-data df is N − 1. |
+| A nested comparison | `mi("F", test = "overall")` or `mi("F", ref = "previous")` | One hypothesis supplies F, `df1`, `df2` and `p`. The ANOVA layout uses its existing `df` column for both numerator and residual df. The pooling settings choose coefficient-based or likelihood inference. |
+| Explained variance | `mi("R2")` | Raw and adjusted R² use the same Fisher signed-root calculation. Use `adjusted = TRUE` for the adjusted column because its input may be negative. `mi("R")` displays the pooled root from the raw R² calculation. Applies to ordinary unweighted intercept models. |
+| A coefficient covariance | `mi("covariance", term = coefficientId)` | Total covariance uses each fit's covariance and matched coefficient estimates. |
+| Collinearity diagnostics | See [combined-design attachment](#combined-design-attachment) | Eigenvalues, condition indices and coefficient variance proportions are outputs of one model-block calculation. |
 
-The identities, CI columns, p-values and SEs are reused across layouts. Signed Pearson, partial and semipartial correlations currently have no executable role. Their shared transform and different variance inputs are described below.
+A plain table containing case IDs and a numeric diagnostic needs only `mi("id")` and `mi("gen")` to take its casewise mean. Every retained run must supply the same ordered cases. Generic columns can sit alongside inferential columns in the demonstrated model layouts. The numerical interface returns `pooled[[tableId]][[outputId]]`. For a generic summary the output ID is the declared column name, so two tables can both declare `score`.
+
+Signed Pearson, partial and semipartial correlations remain proposed extensions. Their sampling variances and the distinction from multiple R are described below.
 
 ## Running and interpreting the examples
 
@@ -93,7 +91,7 @@ jaspTools::view(report)
 
 - **Reference checks.** Preflight compares each run with the intended model, outputs, ordered keys and table layout. A run that lost a factor level can be excluded even if it is the first run or most runs lost that level. A run that reveals a larger model than the reference signals an incomplete reference and stops the operation. The reference supplies structure only. Its estimates, SEs and residual df do not enter a pooled calculation, and passing a run as the reference never counts it a second time.
 - **One retained set applies to the whole report.** At least two runs must survive. Every estimate, variance, df calculation and display uses those same runs and their actual count. The first retained run supplies the display layout. A disagreement in complete-data df among retained fixed-model fits stops pooling. After preflight, a numerical failure affects only that rule on that row. Its statistics become typed `NA` values, and the report attaches the reason to the affected cells, including a denominator df displayed on a related row. The numerical output stores the row-aligned reasons in `attr(output, "poolingFailure")`. The pooler never searches for a subset that makes a pooled test succeed.
-- **Reporting.** The report gives the retained and attempted counts and lists each exclusion. Both entry points attach the preflight record in drop mode. Input positions identify the runs; named inputs also retain their supplied IDs. The usual named numerical outputs and the default strict report retain their original format.
+- **Reporting.** The report gives the retained and attempted counts and lists each exclusion. Both entry points attach the preflight record in drop mode. Input positions identify the runs; named inputs also retain their supplied IDs.
 
 Exclusion can change inference. For example, if fits fail preferentially when an imputation yields few observations in a treatment group, retained fits represent a selected set of draws. The pooled estimate and its between-imputation variance can both change. Report the exclusions and investigate their causes when interpreting the pooled result.
 
@@ -184,20 +182,19 @@ Use the default coefficient-based test for the ordinary fixed-model workflow. On
 
 ### Combined-design attachment
 
-The native table annotates its model and dimension as `model` and `id`. Mark the numeric columns `eigenvalue`, `conditionIndex`, and `varianceProportion` (with the registered coefficient ID). The block fill loop attaches the cross-product using the ordinary table’s scaling.
+The native table annotates its model and dimension as `model` and `id`. Mark the numeric columns `eigenvalue`, `conditionIndex`, and `varianceProportion` (with the registered coefficient ID). The table constructor declares one function that supplies the cross-product for each registered fit.
 
 ```r
-collDiagTable$mi(model = model[[i]]$title,
-                 scaledCrossproduct = crossprod(.linregGetScaledPredictorMatrix(model[[i]]$fit)))
+collDiagTable$mi(scaledCrossproduct = function(fit) crossprod(.linregGetScaledPredictorMatrix(fit)))
 ```
 
 The mock checks coefficient order against the registered fit and saves one triangle of the matrix on the block's first row. The pooled table decomposes the equally weighted average once per model. Individual imputations can still be more ill-conditioned. A repeated eigenvalue leaves its individual variance proportions unidentified. A missing matrix affects only that model's diagnostic cells.
 
-**Case diagnostics.** Specify the summary in the declaration. Mean Cook's distance summarizes magnitude for a case. The proportion flagged uses flag count divided by eligible imputation count. Linear Regression calls `.glmInfluenceTableFill()` for its final fit. `influence.measures()` supplies one Cook’s distance per fitted case before filtering. With **All**, the saved table contains every case and its computed value. The default standardized-residual filter and the optional Cook’s-distance filter keep only the selected rows, and an undefined diagnostic can still be missing. A later mean over filtered results would require the unfiltered case IDs and distances from that same calculation. For residual extrema, specify whether the target is the mean fit-level extremum or the extremum of casewise means. The latter requires stable case IDs and residuals before aggregation.
+**Case diagnostics.** Specify the summary in the declaration. Mean Cook's distance summarizes magnitude for a case. The proportion flagged uses flag count divided by eligible imputation count. When pooling capture is on, the Linear Regression form displays **All cases** and the backend stores every fitted case in the ordinary Influential Cases table. Turning capture off restores the selected threshold. R syntax follows the same rule. The all-cases table already contains the case IDs and Cook’s distances from the final fit. A pooling binding for that table remains future work. For residual extrema, specify whether the target is the mean fit-level extremum or the extremum of casewise means. The latter requires stable case IDs and residuals before aggregation.
 
 ### Column declarations
 
-See the annotated table constructors in [regressionlinear.R](../R/regressionlinear.R). Register the fitted blocks in their analysis order on the common container. The container declares the metadata capture switch once with `miCapture(..., option = "miPooling")`. The shared table constructor registers that cache dependency for annotated tables so changing the switch rebuilds their hidden metadata. Each table declares its ordinary analysis options as before. The model label already written to each row connects it to its registered ID.
+See the annotated table constructors in [regressionlinear.R](../R/regressionlinear.R). Register the fitted blocks in their analysis order on the common container. The container declares the metadata capture switch once with `miCapture(..., option = "miPooling", enabled = pooling)`. The shared table constructor registers that cache dependency for annotated tables so changing the switch rebuilds their hidden metadata. Each table declares its ordinary analysis options as before. The model label already written to each row connects it to its registered ID.
 
 ```r
 modelContainer <- registerMiModel(modelContainer, id = "model0", label = block$title,
@@ -209,7 +206,7 @@ coeffTable$addColumnInfo(name = "SE", title = gettext("Standard Error"),
                          type = "number", mi = mi("se"))
 ```
 
-Declare `mi("model")` and `mi("term")` on the identifying columns. The primary coefficient, SE, t, p and confidence-limit columns form one family by default. The Standardized column declares its own family and its point-mean rule. The confidence level comes from the existing CI option. Where a label is translated or abbreviated, pass the existing machine key as `miKey` on the ordinary row insertion. For example, a coefficient row uses its name from the fit, and the ANOVA row uses `rowType`. Summary rows already have a unique model ID.
+Declare `mi("model")` and `mi("id")` on the identifying columns. The primary coefficient, SE, t, p and confidence-limit columns form one family by default. The Standardized column declares `mi("gen")` for its point mean. The confidence level comes from the existing CI option. Where a label is translated or abbreviated, pass the existing machine key as `miKey` on the ordinary row insertion. For example, a coefficient row uses its name from the fit, and the ANOVA row uses `rowType`. Summary rows already have a unique model ID.
 
 | Declaration on the F column | Reference |
 |---|---|
@@ -217,6 +214,8 @@ Declare `mi("model")` and `mi("term")` on the identifying columns. The primary c
 | `mi("F", ref = "previous")` | Compare successive displayed model blocks in registration order. For the first block, the linear-model adapter tests its slopes against the usual null. An intercept-only first block has no test. |
 | `mi("F", ref = "first")` | Compare each later block with the first displayed block. The first block has no test. |
 | `mi("F", ref = miModel("base"))` | Compare with a registered model ID. Register an undisplayed baseline with `registerMiModel(..., id = "base", fit = baselineFit, referenceOnly = TRUE)`. |
+
+The `term` argument on a covariance or variance-proportion column identifies its coefficient coordinate. The `id` role identifies a table row.
 
 The analysis specifies nested comparisons. The adapter checks that the reference coefficients are present and selects the requested coefficients by name. It uses the same comparison when writing F, df and p, including when only the df and p columns are visible. The ANOVA layout binds numerator df to the Regression row and denominator df to the Residual row. Numeric pooling still works when a display option hides a column.
 

@@ -60,7 +60,7 @@ For example, if the two-sided *p*-value equals .05, the Vovk-Sellke MPR equals 2
   - Casewise diagnostic: Casewise and summarized diagnostics for the residuals.
     - Standard residual > 3: Outliers outside x standard deviations: Display diagnostics for cases where the absolute value of the standardized residual is larger than x; default is x=3.
     - Cook's distance > 1 : Display diagnostics for cases where the value of Cook’s distance is larger than x; default is x = 1. 
-    - All cases: Display diagnostics for all cases.
+    - All cases: Display diagnostics for all cases. Enabling multiple-imputation pooling data uses this setting automatically. Turning pooling off restores the selected filter.
   - Cases are marked as influential in the table, according to the following thresholds:
     - DFBETAS: When the absolute value of DFBETAS is greater than 1.      
     - DFFITS: When the absolute value of DFFITS is greater than 3 * sqrt(k/(n-k)) where k refers to the number of parameters in the model and n refers to the sample size.

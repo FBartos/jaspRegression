@@ -37,17 +37,17 @@ poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure =
   report
 }
 
-# Numerical interface: one data frame per declared output.
+# Numerical interface: table ID -> output ID -> data frame.
 poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = c("error", "drop"),
                             rules = list()) {
   .checkJaspConfidenceLevel(conf.level)
   on_failure <- match.arg(on_failure)
   analysis <- .findJaspPoolingTables(results, on_failure, reference, rules)
   pooled <- list()
-  for (table in analysis$tables) {
+  for (name in names(analysis$tables)) {
+    table <- analysis$tables[[name]]
     if (!is.null(table$error)) next
-    values <- .poolJaspTable(table$outputs, conf.level)
-    pooled[names(values)] <- values
+    pooled[[name]] <- .poolJaspTable(table$outputs, conf.level)
   }
   issues <- .jaspDeclarationIssues(analysis$tables)
   if (length(issues)) attr(pooled, "tableErrors") <- issues

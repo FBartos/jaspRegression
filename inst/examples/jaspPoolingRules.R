@@ -283,43 +283,34 @@
   }
 )
 
-# Use the arithmetic mean for point-only summaries, commonValue for quantities
-# such as total df, and the root mean square for a residual standard error.
-.jaspPoolingRules$meanPoint <- list(
-  requiredInputs = "estimate", nullableInputs = "estimate", allowMissing = TRUE,
-  statistics = list(estimate = 0),
-  readInputs = function(values, id) values,
-  pool = function(rows, df, level, label) {
-    list(estimate = mean(vapply(rows, `[[`, 0, "estimate")))
-  }
-)
+# All generic point summaries operate on the same aligned numeric cells.
+.jaspPointRule <- function(method) {
+  list(requiredInputs = "estimate", nullableInputs = "estimate", allowMissing = TRUE, statistics = list(estimate = 0),
+    readInputs = function(values, id) {
+      if (method == "rms" && isTRUE(values$estimate < 0))
+        .jaspImputationFailure("operand", "Expected a nonnegative scale for ", id, ".")
+      values
+    },
+    pool = function(rows, df, level, label) {
+      x <- vapply(rows, `[[`, 0, "estimate")
+      if (all(is.na(x))) return(list(estimate = NA_real_))
+      value <- switch(method,
+        mean = mean(x),
+        rms = {
+          scale <- max(x)
+          if (scale == 0) 0 else scale * sqrt(mean((x / scale)^2))
+        },
+        common = {
+          if (any(x != x[1L])) .jaspUndefined("Imputations differ on the common value for ", label, ".")
+          x[1L]
+        })
+      list(estimate = value)
+    })
+}
 
-.jaspPoolingRules$commonValue <- list(
-  requiredInputs = "estimate", statistics = list(estimate = 0),
-  readInputs = function(values, id) {
-    if (!is.numeric(values$estimate)) .jaspImputationFailure("operand", "Expected a numeric value for ", id, ".")
-    values
-  },
-  pool = function(rows, df, level, label) {
-    x <- vapply(rows, `[[`, 0, "estimate")
-    if (any(x != x[1L])) stop("Imputations differ on the common value for ", label, ".")
-    list(estimate = x[1L])
-  }
-)
-
-.jaspPoolingRules$rmsPoint <- list(
-  requiredInputs = "estimate", statistics = list(estimate = 0),
-  readInputs = function(values, id) {
-    if (!is.numeric(values$estimate) || values$estimate < 0)
-      .jaspImputationFailure("operand", "Expected a nonnegative scale for ", id, ".")
-    values
-  },
-  pool = function(rows, df, level, label) {
-    x <- vapply(rows, `[[`, 0, "estimate")
-    scale <- max(x)
-    list(estimate = if (scale == 0) 0 else scale * sqrt(mean((x / scale)^2)))
-  }
-)
+.jaspPoolingRules$meanPoint <- .jaspPointRule("mean")
+.jaspPoolingRules$rmsPoint <- .jaspPointRule("rms")
+.jaspPoolingRules$commonValue <- .jaspPointRule("common")
 
 # Model R and R-squared on the Fisher scale ----
 # Fisher z of the signed square root, without subtracting a rounded root from 1.
@@ -327,42 +318,26 @@
   sign(r2) * (log1p(sqrt(abs(r2))) - log1p(-abs(r2)) / 2)
 }
 
-.jaspPoolingRules$fisherR2 <- list(
-  requiredInputs = "R2", allowMissing = TRUE,
-  statistics = list(R = 0, R2 = 0),
-  readInputs = function(values, id) {
-    if (!is.numeric(values$R2) || values$R2 < 0 || values$R2 > 1)
-      .jaspImputationFailure("operand", "Expected R-squared between zero and one for ", id, ".")
-    values
-  },
-  pool = function(rows, df, level, label) {
-    r2 <- vapply(rows, `[[`, 0, "R2")
-    if (any(r2 == 1)) {
-      if (!all(r2 == 1))
-        .jaspUndefined("Fisher pooling of model R is undefined for a mixture of perfect and imperfect fits.")
-      r <- 1
-    } else {
-      r <- tanh(mean(.jaspFisherRoot(r2)))
-    }
-    list(R = r, R2 = r^2)
-  }
-)
+.jaspFisherR2Rule <- function(adjusted) {
+  list(requiredInputs = "estimate", statistics = if (adjusted) list(R2 = 0) else list(R = 0, R2 = 0), allowMissing = TRUE,
+    readInputs = function(values, id) {
+      x <- values$estimate
+      if (!is.numeric(x) || x > 1 || (!adjusted && x < 0))
+        .jaspImputationFailure("operand", "R-squared outside its declared domain for ", id, ".")
+      values
+    },
+    pool = function(rows, df, level, label) {
+      x <- vapply(rows, `[[`, 0, "estimate")
+      if (all(x == 1)) return(list(R = 1, R2 = 1))
+      if (any(x == 1)) .jaspUndefined("Fisher pooling is undefined for a mixture of perfect and imperfect fits.")
+      if (any(abs(x) >= 1))
+        .jaspUndefined("R-squared has an undefined Fisher transform in a retained imputation.")
+      root <- tanh(mean(.jaspFisherRoot(x)))
+      if (root < 0)
+        .jaspUndefined("Adjusted R-squared has a negative pooled root; squaring it would reverse its sign.")
+      list(R = root, R2 = root^2)
+    })
+}
 
-.jaspPoolingRules$adjustedFisherR2 <- list(
-  requiredInputs = "estimate", statistics = list(estimate = 0), allowMissing = TRUE,
-  readInputs = function(values, id) {
-    if (!is.numeric(values$estimate) || values$estimate > 1)
-      .jaspImputationFailure("operand", "Expected adjusted R-squared at or below one for ", id, ".")
-    values
-  },
-  pool = function(rows, df, level, label) {
-    x <- vapply(rows, `[[`, 0, "estimate")
-    if (all(x == 1)) return(list(estimate = 1))
-    if (any(abs(x) >= 1))
-      .jaspUndefined("Adjusted R-squared has an undefined Fisher transform in a retained imputation.")
-    r <- tanh(mean(.jaspFisherRoot(x)))
-    if (r < 0)
-      .jaspUndefined("Adjusted R-squared has a negative pooled root; squaring it would reverse its sign.")
-    list(estimate = r^2)
-  }
-)
+.jaspPoolingRules$fisherR2 <- .jaspFisherR2Rule(adjusted = FALSE)
+.jaspPoolingRules$adjustedFisherR2 <- .jaspFisherR2Rule(adjusted = TRUE)

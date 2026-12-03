@@ -266,12 +266,6 @@ validateJaspPoolingDeclarations <- function(reference) {
   }
   if (!length(groups))
     .jaspImputationFailure("missing_outputs", "No annotated tables with pooling metadata were found.")
-  outputIds <- unlist(lapply(groups, function(group) names(group$jobs)), use.names = FALSE)
-  clashes <- outputIds[duplicated(outputIds)]
-  for (name in names(groups)) {
-    overlap <- intersect(names(groups[[name]]$jobs), clashes)
-    if (length(overlap)) groups[[name]]$error <- paste("Duplicate pooling output ID", overlap[1L])
-  }
   list(groups = groups)
 }
 

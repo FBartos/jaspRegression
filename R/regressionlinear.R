@@ -29,7 +29,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     .linregCheckErrors(dataset, options)
   }
 
-  modelContainer  <- .linregGetModelContainer(jaspResults, position = 1)
+  modelContainer  <- .linregGetModelContainer(jaspResults, position = 1, pooling = ready && isTRUE(options$miPooling))
   model           <- .linregCalcModel(modelContainer, dataset, options, ready)
 
   if (ready && isTRUE(options$miPooling)) {
@@ -220,7 +220,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   }
 }
 
-.linregGetModelContainer <- function(jaspResults, position) {
+.linregGetModelContainer <- function(jaspResults, position, pooling) {
   if (is.null(jaspResults[["modelContainer"]])) {
     modelContainer <- createJaspContainer()
     modelContainer$dependOn(c("dependent", "method", "covariates", "factors", "weights", "modelTerms", "steppingMethodCriteriaType",
@@ -229,7 +229,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     modelContainer$position <- position
     jaspResults[["modelContainer"]] <- modelContainer
   }
-  return(miCapture(jaspResults[["modelContainer"]], option = "miPooling"))
+  return(miCapture(jaspResults[["modelContainer"]], option = "miPooling", enabled = pooling))
 }
 
 .linregCheckPoolingOptions <- function(options, nCases, nComplete) {
@@ -254,8 +254,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   summaryTable$addColumnInfo(name = "model",  title = gettext("Model"),                    type = "string", mi = mi("model"))
   summaryTable$addColumnInfo(name = "R",      title = gettext("R"),                        type = "number", format = "dp:3", mi = mi("R"))
   summaryTable$addColumnInfo(name = "R2",     title = gettextf("R%s", "\u00B2"),           type = "number", format = "dp:3", mi = mi("R2"))
-  summaryTable$addColumnInfo(name = "adjR2",  title = gettextf("Adjusted R%s", "\u00B2"),  type = "number", format = "dp:3", mi = mi("adjustedR2"))
-  summaryTable$addColumnInfo(name = "RMSE",   title = gettext("RMSE"),                     type = "number", mi = mi("rmse"))
+  summaryTable$addColumnInfo(name = "adjR2",  title = gettextf("Adjusted R%s", "\u00B2"),  type = "number", format = "dp:3", mi = mi("R2", adjusted = TRUE))
+  summaryTable$addColumnInfo(name = "RMSE",   title = gettext("RMSE"),                     type = "number", mi = mi("gen", pool = "rms"))
 
   if (options$modelAICBIC) {
     summaryTable$addColumnInfo(name = "AIC",      title = gettext("AIC"),                  type = "number", format = "dp:3")
@@ -330,10 +330,10 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   anovaTable$showSpecifiedColumnsOnly <- TRUE
 
   anovaTable$addColumnInfo(name = "model", title = gettext("Model"),          type = "string", combine = TRUE, mi = mi("model"))
-  anovaTable$addColumnInfo(name = "cases", title = "",                        type = "string", mi = mi("anovaRow"))
-  anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number", mi = mi("sumSquares"))
+  anovaTable$addColumnInfo(name = "cases", title = "",                        type = "string", mi = mi("id"))
+  anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number", mi = mi("gen"))
   anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer", mi = mi("df"))
-  anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number", mi = mi("meanSquares"))
+  anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number", mi = mi("gen"))
   anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall"))
   anovaTable$addColumnInfo(name = "p",     title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
@@ -376,10 +376,10 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   coeffTable$showSpecifiedColumnsOnly <- TRUE
 
   coeffTable$addColumnInfo(name = "model",        title = gettext("Model"),          type = "string", combine = TRUE, mi = mi("model"))
-  coeffTable$addColumnInfo(name = "name",         title = "",                        type = "string", mi = mi("term"))
+  coeffTable$addColumnInfo(name = "name",         title = "",                        type = "string", mi = mi("id"))
   coeffTable$addColumnInfo(name = "unstandCoeff", title = gettext("Unstandardized"), type = "number", mi = mi("coef"))
   coeffTable$addColumnInfo(name = "SE",           title = gettext("Standard Error"), type = "number", mi = mi("se"))
-  coeffTable$addColumnInfo(name = "standCoeff",   title = gettext("Standardized"),   type = "number", mi = mi("coef", id = "standardized", pool = "mean"))
+  coeffTable$addColumnInfo(name = "standCoeff",   title = gettext("Standardized"),   type = "number", mi = mi("gen"))
   coeffTable$addColumnInfo(name = "t",            title = gettext("t"),              type = "number", mi = mi("t"))
   coeffTable$addColumnInfo(name = "p",            title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
@@ -641,14 +641,14 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   covMatTable$position <- position
 
   covMatTable$addColumnInfo(name = "model", title = gettext("Model"), type = "string", combine = TRUE, mi = mi("model"))
-  covMatTable$addColumnInfo(name = "name",  title = "",               type = "string", mi = mi("term"))
+  covMatTable$addColumnInfo(name = "name",  title = "",               type = "string", mi = mi("id"))
 
   if (!is.null(model)) {
     terms <- .linregGetParameterNames(model)
     titles <- .linregMakePrettyNames(model)
     for (j in which(terms != "(Intercept)"))
       covMatTable$addColumnInfo(name = titles[j], title = titles[j], type = "number",
-                                mi = mi("covariance", id = decodeColNames(terms[j])))
+                                mi = mi("covariance", term = decodeColNames(terms[j])))
     .linregAddInterceptNotShownFootnote(covMatTable, model, options)
     .linregFillCoefficientsCovarianceMatrixTable(covMatTable, model, options)
   }
@@ -676,6 +676,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   collDiagTable <- createJaspTable(gettext("Collinearity Diagnostics"), parent = modelContainer)
   collDiagTable$dependOn("collinearityDiagnostic")
   collDiagTable$position <- position
+  collDiagTable$mi(scaledCrossproduct = function(fit) crossprod(.linregGetScaledPredictorMatrix(fit)))
 
   collDiagTable$addColumnInfo(name = "model",      title = gettext("Model"),           type = "string", combine = TRUE, mi = mi("model"))
   collDiagTable$addColumnInfo(name = "dimension",  title = gettext("Dimension"),       type = "integer", mi = mi("id"))
@@ -692,19 +693,17 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregFillCollinearityDiagnosticsTable <- function(collDiagTable, model, options) {
-  columns <- .linregGetPredictorColumnNames(model, options$modelTerms)
   indicesOfModelsWithPredictors <- .linregGetIndicesOfModelsWithPredictors(model, options)
   for (i in indicesOfModelsWithPredictors) {
     isNewGroup <- i > 1
 
-    collDiagData <- try(.linregGetCollinearityDiagnostics(model[[i]]$fit, columns, options$interceptTerm))
+    collDiagData <- try(.linregGetCollinearityDiagnostics(model[[i]]$fit))
     if (jaspBase::isTryError(collDiagData)) {
 
       collDiagData <- data.frame(.isNewGroup = isNewGroup, model = model[[i]]$title)
       collDiagTable$addFootnote(gettext("Some collinearity diagnostics could not be computed. This is expected if the model contains singularities."))
 
     } else {
-      collDiagTable$mi(model = model[[i]]$title, scaledCrossproduct = crossprod(.linregGetScaledPredictorMatrix(model[[i]]$fit)))
       collDiagData <- cbind(collDiagData, .isNewGroup = c(isNewGroup, rep(F, nrow(collDiagData) - 1)), model = model[[i]]$title)
     }
     collDiagTable$addRows(collDiagData)
@@ -926,7 +925,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   descriptivesTable$addColumnInfo(name = "var",  title = "",              type = "string", mi = mi("id"))
   descriptivesTable$addColumnInfo(name = "N",    title = gettext("N"),    type = "integer", mi = mi("n"))
   descriptivesTable$addColumnInfo(name = "mean", title = gettext("Mean"), type = "number", mi = mi("mean"))
-  descriptivesTable$addColumnInfo(name = "SD",   title = gettext("SD"),   type = "number", mi = mi("sd"))
+  descriptivesTable$addColumnInfo(name = "SD",   title = gettext("SD"),   type = "number", mi = mi("gen", pool = "rms"))
   descriptivesTable$addColumnInfo(name = "SE",   title = gettext("SE"),   type = "number", mi = mi("se"))
 
   variables <- c(options$dependent, unlist(options$covariates))
@@ -1577,51 +1576,17 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   return(data)
 }
 
-.linregGetCollinearityDiagnostics <- function(fit, columns, includeConstant) {
-  data <- data.frame()
-
-  if (!is.null(fit)) {
-    eigenvalues         <- .linregGetEigenValues(fit)
-    conditionIndices    <- .linregGetConditionIndices(fit)
-    varianceProportions <- .linregGetVarianceProportions(fit)
-
-    data <- data.frame(dimension = seq_along(names(fit$coefficients)), eigenvalue = eigenvalues, condIndex = conditionIndices)
-    colnames(varianceProportions) <- .linregMakePrettyNames(fit)
-    data <- cbind(data, varianceProportions)
-  }
-
-  return(data)
-}
-
-.linregGetEigenValues <- function(fit) {
-  X           <- .linregGetScaledPredictorMatrix(fit)
-  eigenvalues <- svd(X)$d^2 # see Liao & Valliant (2012)
-
-  return(eigenvalues)
-}
-
-.linregGetConditionIndices <- function(fit) {
-  eigenvalues       <- .linregGetEigenValues(fit)
-  conditionIndices  <- sqrt(max(eigenvalues) / eigenvalues)
-
-  return(conditionIndices)
-}
-
-.linregGetVarianceProportions <- function(fit) {
-  X <- .linregGetScaledPredictorMatrix(fit)
-
-  ### ( see e.g., Liao & Valliant, 2012 )
-  svdX  <- svd(X) # singular value decomposition
-  M     <- svdX$v %*% solve(diag(svdX$d, nrow = length(svdX$d)))
-  Q     <- M*M # Hadamard (elementwise) product
-  tQ    <- t(Q)
-
-  for (i in seq_len(ncol(tQ)))
-    tQ[ , i] <- tQ[ , i] / sum(tQ[ , i])
-
-  colnames(tQ) <- names(fit$coefficients)
-
-  return(tQ)
+.linregGetCollinearityDiagnostics <- function(fit) {
+  # All three diagnostics use the same singular directions (Liao & Valliant, 2012).
+  decomposition <- svd(.linregGetScaledPredictorMatrix(fit))
+  eigenvalues <- decomposition$d^2
+  loadings <- decomposition$v %*% solve(diag(decomposition$d, nrow = length(eigenvalues)))
+  proportions <- t(loadings * loadings)
+  for (i in seq_len(ncol(proportions)))
+    proportions[, i] <- proportions[, i] / sum(proportions[, i])
+  colnames(proportions) <- .linregMakePrettyNames(fit)
+  cbind(data.frame(dimension = seq_along(eigenvalues), eigenvalue = eigenvalues,
+                   condIndex = sqrt(max(eigenvalues) / eigenvalues)), proportions)
 }
 
 .linregGetScaledPredictorMatrix <- function(fit) {
@@ -1988,7 +1953,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (!includeIntercept) indices <- indices[terms != "(Intercept)"]
   for (i in indices)
     jaspTable$addColumnInfo(name = titles[i], title = titles[i], type = type, format = format, overtitle = overtitle,
-                            mi = mi("varianceProportion", id = decodeColNames(terms[i])))
+                            mi = mi("varianceProportion", term = decodeColNames(terms[i])))
 
 }
 

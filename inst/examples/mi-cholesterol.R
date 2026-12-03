@@ -34,17 +34,17 @@ full <- with(imp, lm(chl ~ bmi + age))
 reduced <- with(imp, lm(chl ~ bmi))
 reference <- summary(pool(full), conf.int = TRUE)
 cat("\nJASP\n")
-print(subset(jasp$coefficients, modelId == "model1",
+print(subset(jasp$modelContainer_coeffTable$coefficients, modelId == "model1",
              select = c(name, unstandCoeff, SE, t, df, p, lower, upper)))
 cat("\nmice\n")
 print(reference[c("term", "estimate", "std.error", "statistic", "df", "p.value", "conf.low", "conf.high")])
 
 # Compare the overall three-df test, then the two-df test for adding age.
 cat("\nJASP\n")
-print(subset(jasp$overall, modelId == "model1"))
+print(subset(jasp$modelContainer_anovaTable$overall, modelId == "model1"))
 cat("\nmice\n")
 print(D1(full))
 cat("\nJASP\n")
-print(subset(jasp$blockChange, modelId == "model1"))
+print(subset(jasp$modelContainer_summaryTable$blockChange, modelId == "model1"))
 cat("\nmice\n")
 print(D1(full, reduced))

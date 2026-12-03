@@ -16,7 +16,7 @@
   displays <- list()
   for (table in tables) {
     for (id in names(table$outputs))
-      displays[[id]] <- .jaspDisplayRecipe(table$outputs[[id]][[1L]], id)
+      displays[[length(displays) + 1L]] <- .jaspDisplayRecipe(table$outputs[[id]][[1L]], id)
   }
   levels <- unique(Filter(Negate(is.null), lapply(displays, `[[`, "confLevel")))
   if (length(levels) > 1L)

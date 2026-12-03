@@ -11,11 +11,12 @@ models <- list(
 
 # The JASP syntax wrapper runs the QML form and regression on each completed dataset.
 analyse <- function(dat) {
-  runAnalysisSyntax(
+  result <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ Ozone, covariates = ~ Temp,
                      modelTerms = models, coefficientCi = TRUE, fChange = TRUE, rSquaredChange = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
-  )[c("status", "results")]
+  )
+  list(name = "RegressionLinear", status = result$status, results = result$results)
 }
 
 # The runner supplies the intended layout once, before analysing the imputations.

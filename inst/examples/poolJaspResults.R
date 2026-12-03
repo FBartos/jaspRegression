@@ -23,9 +23,8 @@ poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure =
       }
       table$error <- conditionMessage(rendered)
     }
-    source <- table$sources[[1L]]
+    source <- .clearJaspFootnotes(table$sources[[1L]])
     source$data <- list()
-    source$footnotes <- list()
     source$error <- list(errorMessage = paste0("Pooling is unavailable for this table. ",
                                                .escapeJaspPoolingText(table$error)))
     pooledTables[[name]] <- list(table = source, methods = character())
@@ -38,16 +37,17 @@ poolJaspAnalysis <- function(results, reference, conf.level = NULL, on_failure =
 }
 
 # Numerical interface: table ID -> output ID -> data frame.
-poolJaspResults <- function(results, reference, conf.level = 0.95, on_failure = c("error", "drop"),
+poolJaspResults <- function(results, reference, conf.level = NULL, on_failure = c("error", "drop"),
                             rules = list()) {
-  .checkJaspConfidenceLevel(conf.level)
+  if (!is.null(conf.level)) .checkJaspConfidenceLevel(conf.level)
   on_failure <- match.arg(on_failure)
   analysis <- .findJaspPoolingTables(results, on_failure, reference, rules)
   pooled <- list()
   for (name in names(analysis$tables)) {
     table <- analysis$tables[[name]]
     if (!is.null(table$error)) next
-    pooled[[name]] <- .poolJaspTable(table$outputs, conf.level)
+    level <- .jaspReportConfidenceLevel(list(table), conf.level)
+    pooled[[name]] <- .poolJaspTable(table$outputs, level)
   }
   issues <- .jaspDeclarationIssues(analysis$tables)
   if (length(issues)) attr(pooled, "tableErrors") <- issues

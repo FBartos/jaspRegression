@@ -11,7 +11,7 @@ models <- list(
 
 # Store the ordinary JASP results with pooling information attached to their rows.
 analyse <- function(dat, coefficients = TRUE, ...) {
-  runAnalysisSyntax(
+  result <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi,
                      factors = ~ age, modelTerms = models, coefficientEstimate = coefficients,
                      descriptives = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE, coefficientCi = TRUE, fChange = TRUE,
@@ -19,7 +19,8 @@ analyse <- function(dat, coefficients = TRUE, ...) {
                      residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticCooksDistanceThreshold = 4 / nrow(dat),
                      leverage = TRUE, miPooling = TRUE, ...),
     view = FALSE, quiet = TRUE
-  )[c("status", "results")]
+  )
+  list(name = "RegressionLinear", status = result$status, results = result$results)
 }
 
 # The runner supplies the intended layout once, before analysing the imputations.

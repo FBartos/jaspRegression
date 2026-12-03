@@ -60,6 +60,7 @@ for (table in native) {
   expect_false(any(notes %in% legendLabels))
 }
 expect_match(introText(cholesterol$pooledAnalysis), legendLabels[["D1"]], fixed = TRUE)
+expect_false(grepl("D2 pooled likelihood-ratio|Unused joint-test markers", introText(cholesterol$pooledAnalysis)))
 cellSymbols <- function(table, i, column) {
   unlist(table$data[[i]]$.footnotes[[column]], use.names = FALSE)
 }
@@ -276,9 +277,92 @@ expect_null(d2Tables$modelContainer_coeffTable)
 expect_true(is.finite(d2Tables$modelContainer_coeffCovMatrixTable$data[[1]]$bmi))
 expect_equal(d2Tables$modelContainer_summaryTable$data[[2]]$Fc, d2$modelContainer_summaryTable$blockChange$F[2])
 expect_identical(d2Tables$modelContainer_summaryTable_diagnostics$data[[1]]$method, "D2")
-sameD2 <- cholesterol$poolJaspResults(unname(rep(d2Runs[1L], 3L)), d2Ref, rules = list(model_comparison = "likelihood"))
+sameRuns <- unname(rep(d2Runs[1L], 3L))
+sameD2 <- cholesterol$poolJaspResults(sameRuns, d2Ref, rules = list(model_comparison = "likelihood"))
 expect_true(all(sameD2$modelContainer_anovaTable$overall$df2 == Inf))
 expect_true(all(is.finite(sameD2$modelContainer_anovaTable$overall$p)))
+sameReport <- cholesterol$poolJaspAnalysis(sameRuns, d2Ref, diagnostics = TRUE,
+                                           rules = list(model_comparison = "likelihood"))
+sameTables <- sameReport$results$modelContainer$collection
+expect_identical(sameTables$modelContainer_anovaTable$data[[2L]]$df, "\u221e")
+expect_identical(sameTables$modelContainer_anovaTable_diagnostics$data[[1L]]$d2Df, "\u221e")
+
+# Adding main effects can change the interaction columns while keeping the models nested.
+local({
+  confLevel <- 0.80
+  cars <- transform(mtcars, cyl = factor(cyl))
+  completed <- lapply(0:5, function(i) {
+    transform(cars, mpg = mpg + i * (seq_len(nrow(cars)) %% 5) / 10)
+  })
+  modelTerms <- list(
+    list(name = "model0", title = "Separate slopes", components = list(c("wt", "cyl"))),
+    list(name = "model1", title = "Separate slopes and intercepts",
+         components = list("wt", "cyl", c("wt", "cyl")))
+  )
+  run <- function(data, capture = TRUE, change = TRUE) {
+    analysis <- jaspTools::runAnalysisSyntax(jaspRegression::RegressionLinear(
+      data = data, dependent = ~ mpg, covariates = ~ wt, factors = ~ cyl, modelTerms = modelTerms,
+      coefficientCi = TRUE, coefficientCiLevel = confLevel,
+      fChange = change, rSquaredChange = change, miPooling = capture), view = FALSE, quiet = TRUE)
+    if (!identical(analysis$status, "complete"))
+      stop(analysis$status, " ", analysis$results$errorMessage)
+    analysis
+  }
+  tables <- function(analysis) analysis$results$modelContainer$collection
+  reduced <- lapply(completed, function(data) lm(mpg ~ wt:cyl, data))
+  full <- lapply(completed, function(data) lm(mpg ~ wt + cyl + wt:cyl, data))
+  ordinary <- tables(run(completed[[1L]], capture = FALSE))$modelContainer_summaryTable$data[[2L]]
+  expected <- anova(reduced[[1L]], full[[1L]])
+  fields <- c("Fc", "df1", "df2", "p")
+  expect_equal(unname(unlist(ordinary[fields])),
+               unname(unlist(expected[2L, c("F", "Df", "Res.Df", "Pr(>F)")])), tolerance = 1e-10)
+
+  runs <- lapply(completed, run)
+  captured <- tables(runs[[1L]])$modelContainer_summaryTable$data[[2L]]
+  expect_identical(captured[fields], ordinary[fields])
+  expect_equal(captured$.miTestDf, 2)
+  expect_identical(unname(unlist(captured[c(".miTermIds", ".miEstimates", ".miCovariance")])), rep("[]", 3))
+
+  reference <- cholesterol$jaspPoolingReference(runs[[1L]])
+  pooled <- cholesterol$poolJaspResults(runs, reference)
+  change <- pooled$modelContainer_summaryTable$blockChange
+  expect_true(is.finite(change$F[1L]))
+  expect_true(all(is.na(change[2L, c("F", "df1", "df2", "p")])))
+  reason <- attr(change, "poolingFailure")[2L]
+  expect_match(reason, "subset of coefficients", fixed = TRUE)
+  report <- tables(cholesterol$poolJaspAnalysis(runs, reference))
+  summaryTable <- report$modelContainer_summaryTable
+  for (field in fields) {
+    expect_identical(summaryTable$data[[2L]][[field]], "NA")
+    note <- tail(summaryTable$data[[2L]]$.footnotes[[field]], 1L)[[1L]]
+    expect_identical(summaryTable$footnotes[[note + 1L]]$text, reason)
+  }
+  expect_true(is.finite(summaryTable$data[[2L]]$R2c))
+
+  full <- mice::as.mira(full)
+  reduced <- mice::as.mira(reduced)
+  likelihood <- cholesterol$poolJaspResults(runs, reference, rules = list(model_comparison = "likelihood"))
+  direct <- mice::D2(full, reduced, use = "likelihood")$result[1L, 1:4]
+  checkTest(subset(likelihood$modelContainer_summaryTable$blockChange, modelId == "model1"), direct, "D2")
+
+  bounds <- summary(mice::pool(full), conf.int = TRUE, conf.level = confLevel)
+  bounds <- subset(bounds, term == "wt")
+  coefficients <- pooled$modelContainer_coeffTable$coefficients
+  coefficientRow <- which(coefficients$modelId == "model1" & coefficients$termId == "wt")
+  ci <- c(coefficients$lower[coefficientRow], coefficients$upper[coefficientRow])
+  expect_equal(ci, c(bounds$conf.low, bounds$conf.high), tolerance = 1e-10)
+  rendered <- report$modelContainer_coeffTable$data[[coefficientRow]]
+  expect_equal(c(rendered$lower, rendered$upper), ci, tolerance = 1e-10)
+
+  noChange <- run(completed[[1L]], change = FALSE)
+  expect_true(cholesterol$validateJaspPoolingDeclarations(noChange))
+  summaryTable <- tables(noChange)$modelContainer_summaryTable
+  spec <- jsonlite::parse_json(summaryTable$data[[1L]]$.miPooling)
+  expect_false(any(c("blockChange", "R2c") %in% vapply(spec$outputs, `[[`, "", "id")))
+  expect_false(any(c(fields, "R2c") %in% vapply(summaryTable$schema$fields, `[[`, "", "name")))
+  expect_false(".miHypothesisId" %in% names(summaryTable$data[[2L]]))
+})
+
 for (invalid in list("likelihood", list("likelihood"), list(typo = "likelihood"),
                      list(model_comparison = "D3"), list(model_comparison = NULL),
                      list(model_comparison = "coefficient", model_comparison = "likelihood"))) {
@@ -723,13 +807,13 @@ plainRun <- function(x, capture = TRUE, cutoff = c(-1, 1)) {
   parent <- jaspBase:::jaspResultsR$new(native)
   if (capture) parent <- jaspRegression:::miCapture(parent, enabled = TRUE)
   for (id in c("left", "right")) {
-    table <- jaspRegression:::createJaspTable(id, parent = parent)
+    table <- jaspRegression:::createJaspTable(id, parent = parent, perFitFootnotes = id == "left")
     mi <- jaspRegression:::mi
     table$addColumnInfo(name = "case", type = "string", mi = mi("id"))
     table$addColumnInfo(name = "score", type = "number", overtitle = "Diagnostics", mi = mi("gen", threshold = cutoff))
     table$addColumnInfo(name = "scale", type = "number", mi = mi("gen", pool = "rms"))
     table$addColumnInfo(name = "N", type = "integer", mi = mi("gen", pool = "common"))
-    rows <- data.frame(case = c("a", "b", "c"), score = c(x, -x, NA), scale = c(x, 2*x, NA), N = c(7L, 7L, NA))
+    rows <- data.frame(case = c("a < b & c", "b", "c"), score = c(x, -x, NA), scale = c(x, 2*x, NA), N = c(7L, 7L, NA))
     if (id == "left") {
       table$setData(rows[1, ])
       table$setData(rows)
@@ -737,6 +821,7 @@ plainRun <- function(x, capture = TRUE, cutoff = c(-1, 1)) {
       table$addRows(rows[1, ])
       table$addRows(rows[2:3, ])
     }
+    table$addFootnote(message = "A completed-fit note.", colNames = "score")
     parent[[id]] <- table
   }
   native$complete()
@@ -746,7 +831,7 @@ plain <- lapply(c(1, 3), plainRun)
 ordinary <- jsonlite::parse_json(plainRun(1, capture = FALSE))$results
 for (id in c("left", "right"))
   expect_false(any(startsWith(unlist(lapply(ordinary[[id]]$data, names)), ".mi")))
-plainReport <- means$poolJaspAnalysis(plain, plain[[1]])$results
+plainReport <- means$poolJaspAnalysis(plain, plain[[1]], diagnostics = TRUE)$results
 plainValues <- means$poolJaspResults(plain, plain[[1]])
 for (id in c("left", "right")) {
   expect_setequal(names(plainValues[[id]]), c("score", "scale", "N"))
@@ -756,6 +841,9 @@ for (id in c("left", "right")) {
   expect_identical(extra$name, "score_threshold")
   expect_identical(extra$overTitle, "Diagnostics")
   expect_identical(extra$title, "score (|x| > 1)")
+  expect_null(extra$.footnotes)
+  expect_identical(fields[[match("score", namesInOrder)]]$.footnotes, if (id == "right") list(0L))
+  expect_identical(plainReport[[paste0(id, "_diagnostics")]]$data[[1L]]$label, "a &lt; b &amp; c")
   expect_equal(plainValues[[id]]$score$score_threshold, c(.5, .5, NA_real_))
   expect_identical(plainReport[[id]]$data[[3L]]$score_threshold, "NA")
   expect_true(is.na(plainValues[[id]]$scale$scale[3]) && is.na(plainValues[[id]]$N$N[3]))
@@ -920,6 +1008,8 @@ breakTable <- function(run, problem) {
   spec <- jsonlite::parse_json(tab$data[[1]]$.miPooling)
   if (problem == "rule") spec$outputs[[1]]$rule <- "unknownRule"
   if (problem == "display") spec$outputs[[1]]$display$cells$SE <- "absentOutput"
+  if (problem == "displayTarget") names(spec$outputs[[1]]$display$cells)[1L] <- "absentTarget"
+  if (problem == "displayConfidence") spec$outputs[[1]]$display$confLevel <- 1
   if (problem == "binding") spec$outputs[[1]]$inputs$estimate <- "typo"
   tab$data[[1]]$.miPooling <- as.character(jsonlite::toJSON(spec, auto_unbox = TRUE))
   run$results$modelContainer$collection$modelContainer_coeffTable <- tab
@@ -932,6 +1022,9 @@ for (mode in c("error", "drop")) {
 }
 valid <- cholesterol$poolJaspResults(good, reference = cholesterol$poolingReference)
 expect_true(cholesterol$validateJaspPoolingDeclarations(cholesterol$poolingReference))
+expect_error(cholesterol$validateJaspPoolingDeclarations(breakTable(good[[1]], "displayTarget")), "absentTarget")
+expect_error(cholesterol$validateJaspPoolingDeclarations(breakTable(good[[1]], "displayConfidence")),
+             "conf.level must be between zero and one")
 for (problem in c("rule", "display", "binding")) {
   broken <- lapply(good, breakTable, problem = problem)
   ref <- cholesterol$jaspPoolingReference(broken[[1]])

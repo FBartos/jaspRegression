@@ -42,20 +42,23 @@ Group
 		RadioButtonGroup
 		{
 			name: "residualCasewiseDiagnosticType"
-			visible: !allCasesForPooling
 			RadioButton
 			{	
 				value: "outliersOutside"; label: qsTr("Std. residual >"); checked: true
+				control.enabled: !allCasesForPooling
+				enableChildrenOnChecked: !allCasesForPooling
 				childrenOnSameRow: true
 				DoubleField { name: "residualCasewiseDiagnosticZThreshold"; defaultValue: 3	}
 			}
 			RadioButton
 			{	
 				value: "cooksDistance";	label: qsTr("Cook's dist. >")
+				control.enabled: !allCasesForPooling
+				enableChildrenOnChecked: !allCasesForPooling
 				childrenOnSameRow: true
 				DoubleField { name: "residualCasewiseDiagnosticCooksDistanceThreshold";	defaultValue: 1	}
 			}
-			RadioButton { value: "allCases"; label: qsTr("All")								}
+			RadioButton { value: "allCases"; label: qsTr("All"); control.enabled: !allCasesForPooling }
 		}
 		Text { text: qsTr("All cases"); visible: allCasesForPooling }
 

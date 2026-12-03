@@ -20,7 +20,7 @@ jaspTools::view(jaspResults[[1]])  # Standard single-dataset regression
 jaspTools::view(pooledAnalysis)    # Pooled values in the same native tables
 ```
 
-Run `source("examples/check-mi-pooling.R")` for the numerical comparisons and discovery checks. `examples/check-mi-display.R` independently renders the original regression module and the revised module in Chromium to compare their single-analysis tables.
+Run `source("examples/check-mi-rules.R")` for a quick check of the pooling calculations or `source("examples/check-mi-pooling.R")` for the full comparisons and discovery checks. The [maintainer guide](mi-pooling-maintainers.md#verify-the-analysis-change) lists focused reader and native-capture tests. `examples/check-mi-display.R` compares ordinary tables before and after the prototype changes and checks the pooled HTML in Chromium.
 
 ## Reading the pooling code
 
@@ -42,7 +42,7 @@ The [maintainer’s role and settings reference](mi-pooling-maintainers.md#choos
 
 1. Impute once with mice. Run the fixed regression on each completed dataset using the module's syntax wrapper and the jaspSyntax form parser.
 2. With `miPooling = TRUE`, the module registers each fitted model once and tags statistics in the existing table declarations. The mock obtains complete-data df and coefficient covariances from the fits.
-3. `poolJaspAnalysis()` puts each pooled value in its original row and column. The report opens with the number of imputations and a key to the methods actually used. Symbols on the corresponding cells refer back to this key. Table footnotes explain details specific to that table. The implemented joint-test markers are † for D1 and ‡ for D2. D3 appears only as an unused legend marker and an R-only reference comparison. By default the prototype uses D1 for multi-parameter tests and scalar Rubin pooling for one-parameter tests. An em dash marks a value available in an individual analysis that has no pooled value, such as AIC. Structurally empty cells, such as the standardized intercept, stay empty. `poolJaspResults()` returns the numerical data frames.
+3. `poolJaspAnalysis()` puts each pooled value in its original row and column. The report opens with the number of imputations and a key to the methods used. The joint-test markers are † for D1 and ‡ for D2. D3 is an R-only reference comparison. An em dash marks a numerical result without a pooled value, such as AIC. Structurally empty cells, such as the standardized intercept, stay empty. `poolJaspResults()` returns the numerical data frames. Both interfaces use each table’s declared CI level or default to 95% for an undeclared level.
 4. Compare with `mice::pool()`, `mice::pool.r.squared()`, and `mice::D1()` on the same completed data. A one-df test uses the squared pooled coefficient t and its Barnard-Rubin df. A multi-df test uses finite-df D1. The prototype supports fixed models with ordinary coefficient estimates.
 
 For unweighted regression with an intercept, the Model Summary follows the R² method in mice. Transform each model's multiple R using Fisher's z, average across imputations, then back-transform. The pooled R² is the square of this pooled R. For adjusted R², mice 3.19.0 applies the same transform to the signed square root of each adjusted R². Individual negative values are allowed. The prototype displays a footnoted `NA` when the pooled root is negative (squaring would reverse its sign), when the transform is undefined, or for mixed perfect and imperfect fits. Identical perfect values give one if the underlying fits pass the variance checks. Weighted and no-intercept fits are outside these R² recipes. [mice R² method](https://amices.org/mice/reference/pool.r.squared.html)
@@ -56,7 +56,7 @@ The finite-df D1 calculation follows the tested versions of mice and mitml. With
 
 ## What makes results comparable
 
-The JASP workflow applies one options form to every completed dataset. That fixes the requested analyses, model blocks, contrast choices, scale and output options. The analysis defines the hypothesis and computes its complete-data inputs. The pooler therefore reuses those declarations without storing a second copy of the form or reconstructing a design matrix. The standalone R examples rely on the caller following the same workflow.
+Apply one analysis and options form to every completed dataset. That fixes the model blocks, contrast choices, scale and output options. The reader compares the analysis name from the envelope or native results when present. For anonymous results, the caller supplies the guarantee that the same analysis and options produced each run. The pooler uses the analysis’s declared hypotheses and complete-data inputs.
 
 | Decision | Justification and boundary |
 |---|---|
@@ -89,13 +89,14 @@ Exclusion can change inference. For example, if fits fail preferentially when an
 
 | Situation | Production behaviour and reason |
 |---|---|
-| Missing reference, ambiguous analysis identity or a reference that omits a fitted model | Stop. The intended analysis must be known before choosing eligible imputations. |
-| A run has a fit error, a dropped coefficient, an unusable required SE, or different ordered rows | Strict mode stops; drop mode records the reason and excludes the entire run. Every healthy output then uses the same retained set. |
+| Missing reference, conflicting analysis names or a reference that omits a fitted model | Stop. The intended analysis must be known before choosing eligible imputations. |
+| A run has a fit error, an error in a participating output or its collection, a dropped coefficient, an unusable required SE, or different ordered rows | Strict mode stops. Drop mode records the reason and excludes the entire run. Every healthy output uses the same retained set. |
+| A plot or other nonparticipating result has an error | Pool the participating tables if the analysis completed and their inputs are usable. |
 | Unknown pooling role or rule, malformed recipe, or invalid cell mapping attributable to a table | Show a pooling error in that table's original position. Omit its numerical outputs and expose the table name and reason in `attr(pooled, "tableErrors")`. An implementation error provides no evidence that an imputation should be discarded. |
-| A declared rule is numerically undefined after selection | Write a footnoted `NA` for that rule and row. Other statistics in the same table still use the retained runs. |
+| A declared rule is undefined after selection | Write a footnoted `NA` for the affected cells. Other statistics in the same table still use the retained runs. |
 | Corrupt envelope or ambiguous source table identity | Stop when the pooler cannot establish which analysis or table owns the data. |
 
-For module development and CI, run `validateJaspPoolingDeclarations(poolingReference)` on representative option combinations, including optional columns, empty rows and related ANOVA df rows. It uses the runtime parser, checks column roles, rule inputs and output bindings, and exercises the reference display layout with empty numeric cells. It raises a diagnostic naming the affected tables. It does not fit or pool models. The production report localizes those declaration errors even when the preflight was never run during development.
+For module development and CI, run `validateJaspPoolingDeclarations(poolingReference)` on representative option combinations, including optional columns, empty rows and related ANOVA df rows. It uses the runtime parser to check column roles, rule inputs, output bindings and the reference display layout. It reports affected tables without fitting or pooling models. The production report localizes declaration errors even when the preflight was skipped during development.
 
 ## Optional pooling diagnostics and default warning
 
@@ -105,7 +106,7 @@ For module development and CI, run `validateJaspPoolingDeclarations(poolingRefer
 
 ## Statistical scope for future analyses
 
-- **Fixed-model comparisons.** Run `source("inst/examples/mi-lm-comparisons.R")` for an R-only comparison of D1, D2 (Wald and likelihood), and D3 on the existing ANOVA and F Change hypotheses. For full-rank unweighted nested Gaussian models fitted to the same observations, the complete-data Wald statistic is `q * F`, where `q` is the numerator df. The likelihood-ratio statistic is `n * log1p(q * F / df2)`. The example checks both against `mice::D2()`. The wrapper currently implements D1 for multi-coefficient tests. D3 also needs likelihoods at pooled parameter values for the full and reduced models. Model selection by forward or backward search is outside the metadata-only workflow.
+- **Fixed-model comparisons.** Run `source("inst/examples/mi-lm-comparisons.R")` for an R-only comparison of D1, D2 (Wald and likelihood), and D3 on the existing ANOVA and F Change hypotheses. For full-rank unweighted nested Gaussian models fitted to the same observations, the complete-data Wald statistic is `q * F`, where `q` is the numerator df. The likelihood-ratio statistic is `n * log1p(q * F / df2)`. The example checks both against `mice::D2()`. D3 also needs likelihoods at pooled parameter values for the full and reduced models. Model selection by forward or backward search is outside the metadata-only workflow.
 - **Individual contrasts.** A contrast estimate and its own SE can use scalar Rubin pooling. The shared options define custom contrast weights. Reuse a stable comparison ID and include conditioning cells when needed. A module that derives cell order from the data must preserve cell identity across imputations. A joint test additionally needs the tested estimate vector and its covariance from the model record.
 - **Sources of inputs.** A table can use its own cells and shared model information. Hiding the Coefficients table must leave a model-comparison test unchanged. The analysis certifies nesting and identifies the tested terms; the pooler checks cross-imputation compatibility.
 - **Model metadata for covariance and D3.** Registration has access to the live fit and its named coefficients. A result saved for later pooling contains only what the adapter writes into it. The coefficient covariance table stores its matching coefficient estimates to compute the between-imputation covariance. For D3, the full and reduced unweighted Gaussian models can each supply the full coefficient vector, classical coefficient covariance (or design cross-product), RSS and sample size. These summaries permit likelihood evaluation at pooled parameters without storing observations. Collect the additional quantities only when requested.
@@ -134,7 +135,7 @@ The frequentist **Linear Regression** form has nine poolable tables in this mock
 | Residuals Statistics | Average the completed-fit minima, maxima and means. Report SD as the square root of the mean within-fit sample variance, and N as a common count. The residual SD uses the sample variance of the residuals. Model Summary RMSE uses the residual df of the fit. |
 | Bootstrap Coefficients; Response Optimizer Settings, Solution and Optimization Plot Summary | Outside the fixed ordinary-fit pooling workflow, as are forward/backward/stepwise selection. |
 
-**Pooling settings.** Pass a named `rules` list to either pooling entry point. Each key selects a procedure for one kind of output. The prototype exposes one choice, `model_comparison`. An empty list uses the coefficient-based default (scalar Rubin or joint D1). Select `"likelihood"` for D2. Both procedures use the same reference and completed analyses. Each comparison saves its tested coefficients and covariance, both maximized log-likelihoods and the parameter-count difference. The independent `on_failure` setting controls which imputations are retained. [mice D2](https://amices.org/mice/reference/D2.html)
+**Pooling settings.** Pass a named `rules` list to either pooling entry point. The prototype exposes `model_comparison`. Use the default `"coefficient"` for scalar Rubin or joint D1, or select `"likelihood"` for D2. Both choices use the same reference and completed analyses. A comparison saves both maximized log-likelihoods and the parameter-count difference. It saves tested coefficients and their covariance when the hypothesis can be expressed through those coefficients. [mice D2](https://amices.org/mice/reference/D2.html)
 
 ```r
 # Both calls consume exactly the same completed analyses and reference.
@@ -153,7 +154,7 @@ The other regression forms have additional outputs outside this linear-model sho
 
 ### Choosing a model-comparison rule
 
-Use the default coefficient-based test for the ordinary fixed-model workflow. One restriction uses the squared pooled t; several use D1 and their within-imputation covariance. Select D2 likelihood when the planned analysis calls for a likelihood-ratio comparison of nested models fitted by comparable ML procedures. The setting applies to both the pooled ANOVA F row and F Change, with their associated df and p-values. Choose it before inspecting the pooled results. A smaller observed p-value does not establish a better method. Comparative simulations found several procedures suitable in many ANOVA settings, with performance depending on the design. [Grund, Lüdtke & Robitzsch](https://simongrund1.github.io/publications/2016-methodology/)
+Use the default coefficient-based test for the ordinary fixed-model workflow. One restriction uses the squared pooled t. Several restrictions use D1 and their within-imputation covariance. Select D2 likelihood when the planned analysis calls for a likelihood-ratio comparison of nested models fitted by comparable ML procedures. Adding a factor main effect can recode coefficients for an interaction already in the reduced model. When the model spaces are nested but the tested restrictions cannot be expressed as a subset of full-model coefficients equal to zero, the coefficient rule reports a footnoted NA for that comparison. D2 can still compare those models. The setting applies to the pooled ANOVA F row and F Change, with their associated df and p-values. Choose it before inspecting the pooled results. Comparative simulations found several procedures suitable in many ANOVA settings, with performance depending on the design. [Grund, Lüdtke & Robitzsch](https://simongrund1.github.io/publications/2016-methodology/)
 
 ### Part and partial correlations
 
@@ -177,7 +178,7 @@ The mock checks coefficient order against the registered fit and saves one trian
 
 ### Influential Cases
 
-The case number uses `mi("id")`. The remaining numeric columns use `mi("gen")` to summarize the same case across the retained final fits. The table needs no additional model metadata. Pooling capture includes every fitted case in the same order. Turning capture off restores the ordinary threshold. The reference must contain the full case roster.
+The case number uses `mi("id")`. The remaining numeric columns use `mi("gen")` to summarize the same case across the retained final fits. Pooling capture includes the full ordered model-frame roster, which the reference must also contain. Both the standardized-residual and Cook’s-distance cutoff fields remain editable for the pooled percentages. Turning capture off restores the selected row filter.
 
 | Native column | Meaning of the pooled value |
 |---|---|
@@ -187,7 +188,7 @@ The case number uses `mi("id")`. The remaining numeric columns use `mi("gen")` t
 | DFFITS, DFBETAS | Mean signed deletion effect on the fitted value or on the named coefficient, respectively, in the units of the diagnostic. Opposite directions can cancel. |
 | Covariance ratio, Mahalanobis | Arithmetic mean of the per-fit covariance determinant ratios or of the squared distances returned by `stats::mahalanobis()`. |
 
-For a mean in a plain ID-keyed table, an undefined input in any retained imputation gives a footnoted `NA` for that cell. All tables use the same retained fits. For example, deleting a unit-leverage case loses rank and makes the coefficient-vector DFBETAS comparison undefined. Changes to case IDs, row order or the fitted coefficient structure still use the usual strict/drop checks.
+For a mean in a plain ID-keyed table, an undefined input in any retained imputation gives a footnoted `NA` for that cell. In ordinary Linear Regression, deleting a unit-leverage case can lose rank and leave DFBETAS undefined. A case with zero WLS weight remains aligned by case number and can have unavailable influence diagnostics. Changes to case IDs, row order or coefficient structure still use the usual strict/drop checks.
 
 Each quantity describes the completed fits. A prediction interval would require a variance rule for the intended prediction target. A declared threshold adds one numeric percentage column immediately after the source column, under the same overtitle. Single-fit threshold stars are omitted from the pooled table. [R regression deletion diagnostics](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/influence.measures.html) · [R squared Mahalanobis distance](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/mahalanobis.html)
 

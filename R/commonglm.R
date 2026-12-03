@@ -826,14 +826,16 @@
     influenceTable$addColumnInfo(name = "predicted",   title = gettext("Predicted Value"), type = "number", mi = mi("gen"))
     influenceTable$addColumnInfo(name = "residual", title = gettext("Residual"),   type = "number", format = "dp:3", mi = mi("gen"))
 
-    colNameList  <- c()
-    alwaysPresent <- c("caseN", "stdResidual", "dependent", "predicted", "residual")
+    measureColumns <- c(cooksDistance = "cook.d", dffits = "dffit", covarianceRatio = "cov.r", leverage = "hat")
+    # influence.measures() uses QR order and only includes estimated coefficients.
+    estimatedPredictors <- stats::variable.names(model)
+    colInd <- integer()
     for (option in tableOptionsClicked) {
       if (option == "dfbetas") {
         predictors <- names(model$coefficients)
         for (predictor in predictors) {
           dfbetasName  <- gettextf("DFBETAS_%1s", predictor)
-          colNameList <- c(colNameList, dfbetasName)
+          colInd[dfbetasName] <- match(predictor, estimatedPredictors)
           if (predictor == "(Intercept)")
             dfbetasTitle <- gettext("DFBETAS:Intercept")
           else
@@ -841,7 +843,8 @@
           influenceTable$addColumnInfo(name = dfbetasName, title = dfbetasTitle, type = "number", mi = mi("gen", threshold = c(-1, 1)))
         }
       } else {
-        colNameList <- c(colNameList, option)
+        if (option %in% names(measureColumns))
+          colInd[option] <- match(measureColumns[[option]], colnames(influenceRes$infmat))
         colTitle    <- tableOptionToColName(option)
         influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number",
           mi = mi("gen", threshold = switch(option,
@@ -852,55 +855,53 @@
       }
     }
 
-    .glmInfluenceTableFill(influenceTable, dataset, options, ready,
-                           model = model, influenceRes = influenceRes,
-                           influenceMeasures = tableOptionsClicked,
-                           colNames = c(colNameList, alwaysPresent))
+    .glmInfluenceTableFill(influenceTable, options, model, influenceRes, colInd)
   }
 }
 
-.glmInfluenceTableFill <- function(influenceTable, dataset, options, ready, model, influenceRes, influenceMeasures, colNames) {
-
-  nDFBETAS     <- length(names(model$coefficients))
+.glmInfluenceTableFill <- function(influenceTable, options, model, influenceRes, colInd) {
 
   # When deleting a unit-leverage case loses rank, the full coefficient
   # vector cannot be compared. influence.measures() can return zero DFBETAS.
-  if ("dfbetas" %in% influenceMeasures && !inherits(model, "glm") && inherits(model, "lm")) {
+  if (isTRUE(options$dfbetas) && !inherits(model, "glm") && inherits(model, "lm")) {
     unitLeverage <- which(influenceRes$infmat[, "hat"] == 1)
-    influenceRes$infmat[unitLeverage, seq_len(nDFBETAS)] <- NaN
-    influenceRes$is.inf[unitLeverage, seq_len(nDFBETAS)] <- FALSE
+    dfbetasCols <- seq_len(ncol(influenceRes$infmat) - 4L)
+    influenceRes$infmat[unitLeverage, dfbetasCols] <- NaN
+    influenceRes$is.inf[unitLeverage, dfbetasCols] <- FALSE
   }
 
-  optionToColInd <- function(x, nDFBETAS) {
-    switch(x,
-           "dfbetas"  = 1:nDFBETAS,
-           "dffits"   = (nDFBETAS+1),
-           "covarianceRatio" = (nDFBETAS+2),
-           "cooksDistance"   = (nDFBETAS+3),
-           "leverage" = (nDFBETAS+4))}
-
-  colInd <- c()
-  for (measure in influenceMeasures) {
-    colInd <- c(colInd, optionToColInd(measure, nDFBETAS))
-  }
-
-  tempResult <- influenceRes[["infmat"]][, colInd]
+  frame <- model.frame(model)
+  caseNames <- rownames(frame)
+  # Zero-weight cases remain in the model frame but are omitted from R's influence diagnostics.
+  influenceRows <- match(caseNames, rownames(influenceRes$infmat))
+  tempResult <- influenceRes$infmat[influenceRows, colInd, drop = FALSE]
+  dimnames(tempResult) <- list(caseNames, names(colInd))
   resultContainsNaN <- any(is.nan(tempResult))
-  tempResult[which(is.nan(tempResult))] <- NA
+  tempResult[is.nan(tempResult)] <- NA_real_
   influenceResData <- as.data.frame(tempResult)
-  colnames(influenceResData)[1:length(colInd)] <- colNames[1:length(colInd)]
 
-  influenceResData[["caseN"]] <- as.numeric(rownames(influenceRes[["infmat"]]))
-  influenceResData[["stdResidual"]] <- rstandard(model)
-  influenceResData[["dependent"]] <- model.frame(model)[[options$dependent]]
+  stdResidual <- rstandard(model)
+  stdResidual[is.nan(stdResidual)] <- NA_real_
+  influenceResData[["caseN"]] <- as.numeric(caseNames)
+  influenceResData[["stdResidual"]] <- stdResidual[match(caseNames, names(stdResidual))]
+  influenceResData[["dependent"]] <- stats::model.response(frame)
   influenceResData[["predicted"]] <- model$fitted.values
-  influenceResData[["residual"]] <- model$residual
+  influenceResData[["residual"]] <- model$residuals
 
   if (isTRUE(options[["mahalanobis"]])) {
-    modelMatrix <- as.data.frame(model.matrix(model))
-    modelMatrix <- modelMatrix[colnames(modelMatrix) != "(Intercept)"]
+    modelMatrix <- model.matrix(model)
+    modelMatrix <- modelMatrix[, colnames(modelMatrix) != "(Intercept)", drop = FALSE]
     if (ncol(modelMatrix) > 0) {
-      influenceResData[["mahalanobis"]] <- mahalanobis(modelMatrix, center = colMeans(modelMatrix), cov = cov(modelMatrix))
+      distance <- tryCatch(mahalanobis(modelMatrix, colMeans(modelMatrix), cov(modelMatrix)), error = function(e) {
+        # Rescaling preserves the distance and can resolve a poorly scaled covariance matrix.
+        scaled <- scale(modelMatrix)
+        tryCatch(mahalanobis(scaled, FALSE, cov(scaled)), error = function(e) NULL)
+      })
+      if (is.null(distance)) {
+        distance <- rep(NA_real_, nrow(modelMatrix))
+        influenceTable$addFootnote(gettext("Mahalanobis distance cannot be computed because the predictor covariance matrix is singular."))
+      }
+      influenceResData[["mahalanobis"]] <- distance
     } else {
       influenceTable$addFootnote(gettext("Mahalanobis distance cannot be computed for the intercept only model."))
     }
@@ -915,26 +916,20 @@
   else # all
     index <- seq.int(nrow(influenceResData))
 
-  # funky statement to ensure a df even if only 1 row
-  influenceResSig       <- subset(influenceRes[["is.inf"]], 1:nrow(influenceResData) %in% index, select = colInd)
-  colnames(influenceResSig) <- colNames[1:length(colInd)]
-  influenceResData <- influenceResData[index, ]
-
   if (length(index) == 0)
     influenceTable$addFootnote(gettext("No influential cases found."))
   else {
-    influenceTable$setData(influenceResData)
-    # if any other metrix show influence, add footnotes:
-    if (sum(influenceResSig, na.rm = TRUE) > 0) {
-      for (thisCol in colnames(influenceResSig)) {
-        if (sum(influenceResSig[, thisCol], na.rm = TRUE) > 0)
-          influenceTable$addFootnote(
-            gettext("Potentially influential case, according to the selected influence measure."),
-            colNames = thisCol,
-            rowNames = rownames(influenceResData)[influenceResSig[, thisCol]],
-            symbol = "*"
-          )
-      }
+    influenceTable$setData(influenceResData[index, , drop = FALSE])
+    influenceResSig <- influenceRes$is.inf[influenceRows[index], colInd, drop = FALSE]
+    for (j in seq_along(colInd)) {
+      flagged <- which(influenceResSig[, j])
+      if (length(flagged))
+        influenceTable$addFootnote(
+          gettext("Potentially influential case, according to the selected influence measure."),
+          colNames = names(colInd)[j],
+          rowNames = caseNames[index[flagged]],
+          symbol = "*"
+        )
     }
 
     if (resultContainsNaN) {

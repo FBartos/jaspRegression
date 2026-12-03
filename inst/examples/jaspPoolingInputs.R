@@ -2,7 +2,7 @@
 jaspPoolingReference <- function(result) {
   if (missing(result) || is.null(result)) stop("Supply the intended full-structure reference.", call. = FALSE)
   if (inherits(result, "jaspPoolingReference")) return(result)
-  run <- tryCatch(.readJaspImputation(result, structureOnly = TRUE),
+  run <- tryCatch(.readJaspRunRows(.openJaspImputation(result), structureOnly = TRUE),
                   error = function(e) stop("Invalid pooling reference: ", conditionMessage(e), call. = FALSE))
   structure(list(name = run$name, groups = run$groups), class = "jaspPoolingReference")
 }
@@ -70,32 +70,57 @@ validateJaspPoolingDeclarations <- function(reference) {
       stop("Duplicate imputation IDs in the input list.", call. = FALSE)
     audit$id <- ids
   }
-  runs <- vector("list", length(results))
-  for (i in seq_along(results)) {
-    run <- tryCatch({
-      candidate <- .readJaspImputation(results[[i]], target = target)
-      candidate$groups <- .checkJaspMatchingRun(target, candidate, structureOnly = TRUE)
-      candidate
-    }, error = identity)
-    if (inherits(run, "error")) {
-      if (on_failure == "error" || !inherits(run, "jaspImputationFailure"))
-        stop("Imputation ", i, ": ", conditionMessage(run), call. = FALSE)
-      audit$code[i] <- run$code
-      audit$reason[i] <- conditionMessage(run)
-      next
-    }
-    runs[[i]] <- run
-    audit$retained[i] <- TRUE
+  assess <- function(i, f) {
+    result <- tryCatch(f(), error = identity)
+    if (!inherits(result, "error")) return(result)
+    if (on_failure == "error" || !inherits(result, "jaspImputationFailure"))
+      stop("Imputation ", i, ": ", conditionMessage(result), call. = FALSE)
+    audit$code[i] <<- result$code
+    audit$reason[i] <<- conditionMessage(result)
+    NULL
   }
 
-  kept <- which(audit$retained)
-  if (length(kept) < 2L) {
-    excluded <- audit[!audit$retained, , drop = FALSE]
-    stop("Retained ", length(kept), " of ", nrow(audit), " imputations; at least two are required. ",
-         paste0("Imputation ", excluded$imputation, ": ", excluded$reason, collapse = " / "), call. = FALSE)
+  # Discover the tables and validate all declarations before reading any
+  # estimates. One malformed table cannot select the fits for healthy tables.
+  candidates <- lapply(seq_along(results), function(i) assess(i, function() {
+    run <- .openJaspImputation(results[[i]], target)
+    .checkJaspRunStructure(target, run, structureOnly = TRUE)
+    run
+  }))
+  kept <- which(!vapply(candidates, is.null, FALSE))
+  tableIssues <- function(ids) {
+    groups <- lapply(candidates[ids], `[[`, "groups")
+    messagesByTable <- lapply(names(target$groups), function(id) {
+      messages <- unique(unlist(lapply(groups, function(g) g[[id]]$error), use.names = FALSE))
+      if (length(messages)) paste(sort(messages), collapse = " / ")
+    })
+    stats::setNames(messagesByTable, names(target$groups))
   }
-  runs <- runs[kept]
+  repeat {
+    if (length(kept) < 2L) {
+      excluded <- audit[!is.na(audit$reason), , drop = FALSE]
+      stop("Retained ", length(kept), " of ", nrow(audit), " imputations; at least two are required. ",
+           paste0("Imputation ", excluded$imputation, ": ", excluded$reason, collapse = " / "), call. = FALSE)
+    }
+    issues <- tableIssues(kept)
+    runs <- lapply(kept, function(i) assess(i, function() {
+      run <- .readJaspRunRows(candidates[[i]], issues = issues)
+      run$groups <- .checkJaspMatchingRun(target, run, structureOnly = TRUE)
+      run
+    }))
+    ok <- !vapply(runs, is.null, FALSE)
+    if (all(ok)) break
+    kept <- kept[ok]
+    runs <- runs[ok]
+    # Restore a table if its only bad declaration belonged to an excluded run.
+    if (length(kept) >= 2L && identical(issues, tableIssues(kept))) break
+  }
+  audit$retained[kept] <- TRUE
+  # Complete-data identities apply across all retained runs, for healthy
+  # tables only. Their availability cannot depend on the first retained run.
+  badTables <- unique(unlist(lapply(runs, function(run) names(.jaspDeclarationIssues(run$groups))), use.names = FALSE))
   first <- runs[[1L]]
+  for (id in badTables) first$groups[[id]]$error <- "Unavailable table"
   for (k in seq_along(runs)[-1L]) {
     tryCatch(.checkJaspMatchingRun(first, runs[[k]]), error = function(e)
       stop("Imputation ", kept[k], " compared with imputation ", kept[1L], ": ", conditionMessage(e), call. = FALSE))
@@ -109,7 +134,7 @@ validateJaspPoolingDeclarations <- function(reference) {
   stop(errorCondition(paste0(...), code = code, class = "jaspImputationFailure", call = NULL))
 }
 
-.checkJaspMatchingRun <- function(expected, observed, structureOnly = FALSE) {
+.checkJaspRunStructure <- function(expected, observed, structureOnly) {
   if (!identical(expected$name, observed$name)) stop("The results identify different analyses.")
   ids <- names(expected$groups)
   actual <- names(observed$groups)
@@ -117,11 +142,15 @@ validateJaspPoolingDeclarations <- function(reference) {
     stop("The reference does not cover the observed table ", setdiff(actual, ids)[1L], ".")
   if (!setequal(ids, actual))
     .jaspImputationFailure("structure", "Different annotated tables: ", paste(actual, collapse = ", "), ".")
+  for (id in ids) .checkJaspModelNames(expected$groups[[id]]$models, observed$groups[[id]]$models, id, structureOnly)
+}
+
+.checkJaspMatchingRun <- function(expected, observed, structureOnly = FALSE) {
+  .checkJaspRunStructure(expected, observed, structureOnly)
   groups <- observed$groups
-  for (id in ids) {
+  for (id in names(expected$groups)) {
     want <- expected$groups[[id]]
     have <- groups[[id]]
-    .checkJaspModelNames(want$models, have$models, id, structureOnly)
     if (!is.null(want$error) || !is.null(have$error)) {
       groups[[id]]$error <- if (!is.null(want$error)) want$error else have$error
       next
@@ -194,10 +223,10 @@ validateJaspPoolingDeclarations <- function(reference) {
 }
 
 .jaspPoolingIdentity <- function(row) {
-  list(identity = row$identity, completeDf = row$completeDf)
+  list(identity = row$identity, completeDf = row$completeDf, testDf = row$testDf)
 }
 
-.readJaspImputation <- function(result, structureOnly = FALSE, target = NULL) {
+.openJaspImputation <- function(result, target = NULL) {
   if (inherits(result, "error"))
     .jaspImputationFailure("analysis", conditionMessage(result))
   if (inherits(result, "try-error"))
@@ -214,35 +243,32 @@ validateJaspPoolingDeclarations <- function(reference) {
                            if (is.character(message) && length(message) == 1L) paste("Reason:", message))
   }
 
-  nodes <- .jaspPoolingNodes(result[["results"]], "collection")
-  for (node in nodes) {
-    error <- node[["error"]]
-    if (is.list(error) && is.character(error[["errorMessage"]]))
-      .jaspImputationFailure("analysis", node[["name"]], ": ", error[["errorMessage"]][1L])
-  }
+  root <- result[["results"]]
+  nodes <- .jaspPoolingNodes(root, "collection")
   tables <- Filter(function(node) !is.null(node[["schema"]]), nodes)
-  parsed <- .readJaspTableRecipes(tables, structureOnly, target)
-  tableNames <- vapply(tables, function(table) as.character(table[["name"]])[1L], "")
-  c(list(name = result[["name"]], analysis = result, tables = stats::setNames(tables, tableNames)), parsed)
-}
-
-# Discover each annotated native table directly in the results.
-.readJaspTableRecipes <- function(tables, structureOnly, target) {
-  fields <- function(table) vapply(table[["schema"]][["fields"]], `[[`, "", "name")
-  groups <- list()
   tableIds <- vapply(tables, function(table) as.character(table[["name"]])[1L], "")
+  groups <- list()
+  name <- result[["name"]]
+  if (is.null(name) || identical(name, "")) name <- root[["name"]]
+  if (identical(name, "")) name <- NULL
+  if (!is.null(name)) name <- .jaspPoolingString(name, "analysis name")
+
   for (i in order(tableIds, method = "radix")) {
     source <- tables[[i]]
     markedRows <- Filter(function(row) {
       marker <- row[[".miPooling"]]
       !is.null(marker) && !identical(marker, "") && !identical(marker, ".")
     }, source[["data"]])
-    if (!length(markedRows)) next
+    required <- !is.null(target$groups[[tableIds[i]]])
+    if (!length(markedRows) && !required) next
+    if (!length(markedRows) && is.null(source$error) && identical(source$status, "complete")) next
     tableId <- .jaspPoolingString(source$name, "source table ID")
     if (sum(tableIds %in% tableId) != 1L || anyDuplicated(names(source)))
       stop("Expected one completed input table named ", tableId, ".")
-    if (!identical(source$status, "complete") || !is.null(source$error))
-      .jaspImputationFailure("analysis", "The input table ", tableId, " failed to complete.")
+    if (!identical(source$status, "complete") || !is.null(source$error)) {
+      reason <- if (is.list(source$error)) source$error$errorMessage else source$error
+      .jaspImputationFailure("analysis", "The input table ", tableId, " failed to complete. ", reason)
+    }
     row <- markedRows[[1L]]
     models <- row$.miModels
     if (!is.null(models))
@@ -253,26 +279,55 @@ validateJaspPoolingDeclarations <- function(reference) {
       group$error <- referenceError
     } else {
       parsed <- tryCatch({
-        if (length(markedRows) != 1L || ".miPooling" %in% fields(source))
+        if (length(markedRows) != 1L || ".miPooling" %in% vapply(source$schema$fields, `[[`, "", "name"))
           stop("Expected exactly one hidden pooling descriptor.")
-        .readJaspTableDeclaration(source, row$.miPooling, structureOnly, target$groups[[tableId]]$jobs)
+        .readJaspTableDeclarations(source, row$.miPooling, target$groups[[tableId]]$jobs)
       }, error = identity)
+      if (inherits(parsed, "error")) {
+        group$error <- conditionMessage(parsed)
+      } else group$plans <- parsed
+    }
+    groups[[tableId]] <- group
+  }
+  if (!length(groups))
+    .jaspImputationFailure("missing_outputs", "No annotated tables with pooling metadata were found.")
+  # A failed collection invalidates its participating children. An unrelated
+  # plot (or other omitted output) has no bearing on the retained fit.
+  for (node in c(list(root), nodes)) {
+    if (!is.list(node$error) || is.null(node$error$errorMessage)) next
+    children <- if (identical(node, root)) tables else .jaspPoolingNodes(node$collection, "collection")
+    ownsTable <- any(vapply(children, function(child) isTRUE(child$name %in% names(groups)), FALSE))
+    if (ownsTable) .jaspImputationFailure("analysis", node$name, ": ", node$error$errorMessage[1L])
+  }
+  list(name = name, analysis = result, tables = stats::setNames(tables, tableIds), groups = groups)
+}
+
+.readJaspRunRows <- function(run, issues = NULL, structureOnly = FALSE) {
+  for (id in names(run$groups)) {
+    group <- run$groups[[id]]
+    if (!is.null(issues[[id]])) group$error <- issues[[id]]
+    if (is.null(group$error)) {
+      parsed <- tryCatch(.readJaspTableRows(run$tables[[id]], group$plans, structureOnly), error = identity)
       if (inherits(parsed, "error")) {
         if (inherits(parsed, "jaspImputationFailure") && !(structureOnly && identical(parsed$code, "columns")))
           stop(parsed)
         group$error <- conditionMessage(parsed)
       } else group <- c(group, parsed)
     }
-    groups[[tableId]] <- group
+    group$plans <- NULL
+    run$groups[[id]] <- group
   }
-  if (!length(groups))
-    .jaspImputationFailure("missing_outputs", "No annotated tables with pooling metadata were found.")
-  list(groups = groups)
+  run
 }
 
-.readJaspTableDeclaration <- function(source, raw, structureOnly, referenceJobs) {
+.jaspRecipeOptions <- list(
+  rubinScalar = "contrast", previousDifference = "source", coefficientCovariance = "columnTerm",
+  combinedDesign = "coordinates", correlationPoint = "missing", meanPoint = c("missing", "threshold")
+)
+
+.readJaspTableDeclarations <- function(source, raw, referenceJobs) {
   tableId <- source$name
-  jobs <- list()
+  plans <- list()
   descriptor <- jsonlite::parse_json(.jaspPoolingString(raw, "pooling descriptor"))
   if (is.list(descriptor) && setequal(names(descriptor), c("version", "error")) &&
       identical(descriptor$version, 3L))
@@ -283,27 +338,54 @@ validateJaspPoolingDeclarations <- function(reference) {
     stop("Unsupported pooling metadata version on table ", tableId, ".")
   if (!is.list(descriptor$outputs) || !length(descriptor$outputs) || !is.null(names(descriptor$outputs)))
     stop("Pooling metadata on table ", tableId, " must declare an array of outputs.")
-  # Compare the physical layout as well as the rows selected by each rule.
-  rowFields <- unique(unlist(lapply(descriptor$outputs, function(recipe)
-    c(recipe$keys, recipe$where$field, recipe$display$labels)), use.names = FALSE))
-  layout <- list(columns = lapply(source$schema$fields, function(f) f[c("name", "type")]),
-                 rows = lapply(source$data, function(row) lapply(rowFields, function(field) row[[field]])))
   for (recipe in descriptor$outputs) {
-    if (!is.list(recipe) || anyDuplicated(names(recipe)) ||
-        !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
-                                  if (identical(recipe$rule, "coefficientCovariance")) "columnTerm",
-                                  if (identical(recipe$rule, "combinedDesign")) "coordinates",
-                                  if (identical(recipe$rule, "previousDifference")) "source",
-                                  if (recipe$rule %in% c("meanPoint", "correlationPoint")) "missing",
-                                  if (identical(recipe$rule, "meanPoint")) "threshold",
-                                  if (identical(recipe$rule, "rubinScalar")) "contrast",
-                                  "display")))
+    if (!is.list(recipe) || anyDuplicated(names(recipe)))
       stop("Invalid pooling output recipe on table ", tableId, ".")
+    rule <- .jaspPoolingString(recipe$rule, "pooling rule")
+    if (rule %in% c("jointZero", "likelihoodD2") || is.null(.jaspPoolingRules[[rule]]))
+      stop("Unsupported pooling rule ", rule, " on table ", tableId, ".")
+    common <- c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys", "display")
+    unknown <- setdiff(names(recipe), c(common, .jaspRecipeOptions[[rule]]))
+    if (length(unknown)) stop("Unknown field ", unknown[1L], " in the ", rule, " declaration on ", tableId, ".")
     id <- .jaspPoolingString(recipe$id, "output ID")
-    if (id %in% names(jobs))
-      stop("Duplicate pooling output ID ", id, ".")
-    jobs[[id]] <- .readJaspPoolingRecipe(source, recipe, id, structureOnly, referenceJobs[[id]])
+    if (id %in% names(plans)) stop("Duplicate pooling output ID ", id, ".")
+    plan <- .jaspReadDeclaration(source, recipe, id)
+    reference <- referenceJobs[[id]]$declaration
+    if (!is.null(reference) && !identical(reference[setdiff(names(reference), "expectedKeys")], plan$declaration))
+      stop("Different pooling declarations for ", id, ".")
+    plan$expectedKeys <- recipe$expectedKeys
+    plans[[id]] <- plan
   }
+  if (!is.null(referenceJobs) && !setequal(names(referenceJobs), names(plans)))
+    stop("The table declares different pooling output IDs across runs.")
+  plans
+}
+
+.readJaspTableRows <- function(source, plans, structureOnly) {
+  tableId <- source$name
+  fields <- vapply(source$schema$fields, `[[`, "", "name")
+  rows <- source$data
+  if (is.null(rows) || !is.list(rows) || !is.null(names(rows)) || anyDuplicated(fields) ||
+      !all(vapply(rows, function(row) is.list(row) && !anyDuplicated(names(row)), FALSE)))
+    .jaspImputationFailure("rows", "Missing or ambiguous source data in ", tableId, ".")
+  hidden <- grep("^\\.mi", unique(unlist(lapply(rows, names))), value = TRUE)
+  available <- c(fields, hidden)
+  # Casewise diagnostics and matrix columns reuse the same selected rows and keys.
+  selections <- new.env(parent = emptyenv())
+  selectRows <- function(keys, where) {
+    signature <- as.character(jsonlite::toJSON(list(keys, where), digits = NA))
+    if (exists(signature, selections, inherits = FALSE)) return(selections[[signature]])
+    selected <- rows
+    if (!is.null(where))
+      selected <- Filter(function(row) identical(.jaspPoolingValue(row[[where$field]], where$field), where$value), rows)
+    keyIds <- vapply(selected, function(row) .jaspPoolingKey(.jaspRowValues(row, keys)), "", USE.NAMES = FALSE)
+    if (anyDuplicated(keyIds)) .jaspImputationFailure("rows", "Duplicate row key for ", tableId, ".")
+    selections[[signature]] <- list(rows = selected, keys = keyIds)
+    selections[[signature]]
+  }
+  jobs <- lapply(names(plans), function(id)
+    .readJaspPoolingRecipe(source, fields, available, selectRows, plans[[id]], id, structureOnly))
+  names(jobs) <- names(plans)
   for (job in jobs) {
     dependency <- job$declaration$source
     if (is.null(dependency)) next
@@ -314,6 +396,16 @@ validateJaspPoolingDeclarations <- function(reference) {
       stop("A derived difference needs aligned model rows and a pooled raw R2 column in the same table.")
   }
   if (structureOnly) .validateJaspDisplay(source, jobs)
+  # Check physical order too: some rules select only a subset of the rows.
+  rowFields <- unique(unlist(lapply(jobs, function(job) {
+    d <- job$declaration
+    c(d$keys, d$where$field, d$display$labels)
+  }), use.names = FALSE))
+  layout <- list(columns = lapply(source$schema$fields, function(f) f[c("name", "type")]),
+                 rows = lapply(rows, function(row) lapply(rowFields, function(field) {
+                   value <- row[[field]]
+                   if (is.numeric(value)) as.double(value) else value
+                 })))
   list(jobs = jobs, layout = layout)
 }
 
@@ -364,10 +456,12 @@ validateJaspPoolingDeclarations <- function(reference) {
     else if (is.logical(x)) paste0("l:", x)
     else paste0("s:", enc2utf8(x))
   }, "")
-  as.character(jsonlite::toJSON(unname(tokens)))
+  if (length(tokens) == 1L) return(unname(tokens[[1L]]))
+  # Prefix each component with its byte length so embedded delimiters stay unambiguous.
+  paste0(nchar(tokens, type = "bytes"), ":", tokens, collapse = "")
 }
 
-.readJaspPoolingRecipe <- function(table, recipe, id, structureOnly, referenceJob) {
+.jaspReadDeclaration <- function(table, recipe, id) {
   rule <- .jaspPoolingString(recipe$rule, "pooling rule")
   kind <- .jaspPoolingRules[[rule]]
   if (is.null(kind))
@@ -384,7 +478,6 @@ validateJaspPoolingDeclarations <- function(reference) {
       !all(columns %in% names(kind$statistics)) || length(intersect(names(carry), names(columns))))
     stop("Invalid keys, input bindings, or output columns for ", id, ".")
 
-  # Select eligible rows and verify their source columns.
   where <- recipe$where
   if (!is.null(where)) {
     if (!is.list(where) || length(where) != 2L || !setequal(names(where), c("field", "value")))
@@ -439,21 +532,31 @@ validateJaspPoolingDeclarations <- function(reference) {
       stop("Invalid scalar contrast declaration for ", id, ".")
     declaration$contrast <- a
   }
-  if (!is.null(referenceJob) && !identical(referenceJob$declaration[names(declaration)], declaration))
-    stop("Different pooling declarations for ", id, ".")
-  fields <- vapply(table[["schema"]][["fields"]], `[[`, "", "name")
-  rows <- table[["data"]]
-  if (is.null(rows) || !is.list(rows) || !is.null(names(rows)) || anyDuplicated(fields) ||
-      !all(vapply(rows, function(row) is.list(row) && !anyDuplicated(names(row)), FALSE)))
-    .jaspImputationFailure("rows", "Missing or ambiguous source data in ", table$name, " for ", id, ".")
-  hidden <- grep("^\\.mi", unique(unlist(lapply(rows, names))), value = TRUE)
+  # Compare sorted bindings, but keep the author's column order in the output.
+  list(declaration = declaration, threshold = threshold, carry = carry, columns = columns)
+}
+
+.readJaspPoolingRecipe <- function(table, fields, available, selectRows, parsed, id, structureOnly) {
+  declaration <- parsed$declaration
+  rule <- declaration$rule
+  kind <- .jaspPoolingRules[[rule]]
+  keys <- declaration$keys
+  where <- declaration$where
+  identity <- declaration$identity
+  carry <- parsed$carry
+  columns <- parsed$columns
+  inputs <- declaration$inputs
   rowInputs <- if (is.null(kind$poolBlock)) inputs
-  missing <- setdiff(c(keys, identity, rowInputs, carry, where$field), c(fields, hidden))
+  # The hypothesis and its estimates identify the requested comparison. An
+  # unavailable covariance or likelihood belongs to the method that uses it.
+  if (rule == "modelComparison")
+    rowInputs <- inputs[!names(inputs) %in% c("covariance", "full", "reduced")]
+  missing <- setdiff(c(keys, identity, rowInputs, carry, where$field), available)
   if (length(missing))
     .jaspImputationFailure("columns", "Input table ", table$name, " for ", id, " is missing declared columns: ", paste(missing, collapse = ", "), ".")
-  if (!is.null(where))
-    rows <- Filter(function(row) identical(.jaspRowValues(row, where$field)[[1L]], where$value), rows)
-  rowKeys <- .checkJaspPoolingRows(rows, keys, recipe$expectedKeys, id)
+  selected <- selectRows(keys, where)
+  rows <- selected$rows
+  rowKeys <- .checkJaspPoolingRows(selected$keys, keys, parsed$expectedKeys, id)
   if (rule == "coefficientCovariance" && !structureOnly) {
     modelIds <- vapply(rows, `[[`, "", ".miModelId")
     termIds <- vapply(rows, `[[`, "", ".miTermId")
@@ -476,9 +579,16 @@ validateJaspPoolingDeclarations <- function(reference) {
       return(shape)
     }
     if (!is.null(kind$poolBlock)) return(list())
-    values <- Map(function(field, optional) {
-      if (optional) .jaspPoolingOptionalNumber(row[[field]], field) else .jaspPoolingValue(row[[field]], field)
-    }, inputs, names(inputs) %in% kind$nullableInputs)
+    values <- lapply(names(inputs), function(operand) {
+      field <- inputs[[operand]]
+      if (rule == "modelComparison" && operand == "covariance") return(row[[field]])
+      if (rule == "modelComparison" && operand %in% c("full", "reduced"))
+        return(tryCatch(.jaspPoolingOptionalNumber(row[[field]], field),
+                        jaspImputationFailure = function(e) NA_real_))
+      if (operand %in% kind$nullableInputs) .jaspPoolingOptionalNumber(row[[field]], field)
+      else .jaspPoolingValue(row[[field]], field)
+    })
+    names(values) <- names(inputs)
     if ("completeDf" %in% kind$requiredInputs && (!is.numeric(values$completeDf) || values$completeDf <= 0))
       .jaspImputationFailure("df", "Complete-data degrees of freedom must be positive for ", id, ".")
     values <- kind$readInputs(values, id)
@@ -492,10 +602,10 @@ validateJaspPoolingDeclarations <- function(reference) {
     values
   })
 
-  declaration["expectedKeys"] <- list(if (!is.null(recipe$expectedKeys)) rowKeys)
+  declaration["expectedKeys"] <- list(if (!is.null(parsed$expectedKeys)) rowKeys)
   block <- if (!is.null(kind$poolBlock) && !structureOnly && length(rows)) rows[[1L]][unname(inputs)]
   list(declaration = declaration, keys = rowKeys, rows = operands, block = block,
-       threshold = if (!structureOnly) threshold, rule = rule, columns = columns,
+       threshold = if (!structureOnly) parsed$threshold, rule = rule, columns = columns,
        carry = lapply(carry, function(field) {
          if (length(rows)) return(unlist(lapply(rows, function(row) .jaspRowValues(row, field)), use.names = FALSE))
          type <- if (field %in% fields) table$schema$fields[[match(field, fields)]]$type
@@ -507,10 +617,7 @@ validateJaspPoolingDeclarations <- function(reference) {
   lapply(fields, function(field) .jaspPoolingValue(row[[field]], field))
 }
 
-.checkJaspPoolingRows <- function(rows, keys, expected, id) {
-  keyIds <- vapply(rows, function(row) .jaspPoolingKey(.jaspRowValues(row, keys)), "", USE.NAMES = FALSE)
-  if (anyDuplicated(keyIds))
-    .jaspImputationFailure("rows", "Duplicate row key for ", id, ".")
+.checkJaspPoolingRows <- function(keyIds, keys, expected, id) {
   if (!is.null(expected)) {
     if (!is.list(expected) || !is.null(names(expected)))
       stop("Invalid expected row keys for ", id, ".")

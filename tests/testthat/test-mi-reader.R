@@ -1,0 +1,82 @@
+# Fast wire/selection tests, independent of module builds, imputation and plots.
+miReader <- new.env(parent = globalenv())
+miScript <- testthat::test_path("..", "..", "inst", "examples", "poolJaspResults.R")
+if (!file.exists(miScript)) miScript <- system.file("examples", "poolJaspResults.R", package = "jaspRegression")
+sys.source(miScript, miReader)
+
+miReaderTable <- function(id, score = 3, df = 10) {
+  recipe <- list(id = "score", rule = "meanPoint", keys = list("case"), identity = list("df"),
+                 carry = list(case = "case"), inputs = list(estimate = "score"), columns = list(score = "estimate"),
+                 display = list(labels = list("case"), cells = list(score = "score")))
+  marker <- jsonlite::toJSON(list(version = 3L, outputs = list(recipe)), auto_unbox = TRUE)
+  list(name = id, status = "complete", schema = list(fields = list(
+    list(name = "case", type = "integer"), list(name = "df", type = "integer"), list(name = "score", type = "number"))),
+    data = list(list(case = 1L, df = df, score = score, .miPooling = as.character(marker))))
+}
+
+miReaderRun <- function(score = 3) {
+  list(status = "complete", results = list(name = "demo", first = miReaderTable("first", score),
+                                           second = miReaderTable("second", score)))
+}
+
+test_that("only participating outputs can exclude an imputation", {
+  ref <- miReaderRun()
+  other <- miReaderRun(9)
+  other$results$illustration <- list(name = "illustration", error = list(errorMessage = "No plot"))
+  for (policy in c("error", "drop")) {
+    pooled <- miReader$poolJaspResults(list(ref, other, ref), ref, on_failure = policy)
+    expect_equal(pooled$first$score$score, 5)
+  }
+  other$results$first$error <- list(errorMessage = "Fit failed")
+  dropped <- miReader$poolJaspResults(list(ref, other, ref), ref, on_failure = "drop")
+  expect_identical(attr(dropped, "imputations")$retained, c(TRUE, FALSE, TRUE))
+  expect_match(attr(dropped, "imputations")$reason[2], "Fit failed")
+})
+
+test_that("the stored analysis identity and the value of numeric keys survive JSON transport", {
+  ref <- miReaderRun()
+  other <- miReaderRun(9)
+  other$results$first$data[[1L]]$case <- 1.0
+  expect_equal(miReader$poolJaspResults(list(ref, other), ref)$first$score$score, 6)
+  other$results$name <- "different"
+  expect_error(miReader$poolJaspResults(list(ref, other), ref), "different analyses")
+})
+
+test_that("excluding a failed run restores tables with healthy retained declarations", {
+  ref <- miReaderRun()
+  broken <- miReaderRun(9)
+  broken$results$first$data[[1L]]$.miPooling <- "invalid declaration"
+  broken$results$second$data[[1L]]$score <- NULL
+  for (order in list(c(1L, 2L, 3L), c(3L, 2L, 1L))) {
+    runs <- list(broken, ref, miReaderRun(7))[order]
+    out <- miReader$poolJaspResults(runs, ref, on_failure = "drop")
+    expect_null(attr(out, "tableErrors"))
+    expect_identical(attr(out, "imputations")$retained, order != 1L)
+    expect_equal(out$first$score$score, 5)
+  }
+})
+
+test_that("a broken declaration has the same table-local scope in either recipe or input order", {
+  ref <- miReaderRun()
+  badDf <- ref
+  badDf$results$first$data[[1L]]$df <- 5L
+  for (reverseRecipes in c(FALSE, TRUE)) {
+    broken <- miReaderRun(9)
+    row <- broken$results$first$data[[1L]]
+    d <- jsonlite::parse_json(row$.miPooling)
+    invalid <- d$outputs[[1L]]
+    invalid$id <- "broken"
+    invalid$rule <- "unknown"
+    d$outputs <- c(d$outputs, list(invalid))
+    if (reverseRecipes) d$outputs <- rev(d$outputs)
+    row$.miPooling <- as.character(jsonlite::toJSON(d, auto_unbox = TRUE))
+    row$score <- "unusable"
+    broken$results$first$data[[1L]] <- row
+    for (inputs in list(list(broken, ref, badDf), list(ref, badDf, broken))) {
+      out <- miReader$poolJaspResults(inputs, ref, on_failure = "drop")
+      expect_identical(attr(out, "imputations")$retained, rep(TRUE, 3))
+      expect_named(attr(out, "tableErrors"), "first")
+      expect_equal(out$second$score$score, 5)
+    }
+  }
+})

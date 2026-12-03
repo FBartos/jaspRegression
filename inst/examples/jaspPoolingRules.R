@@ -23,28 +23,56 @@
   stop(errorCondition(paste0(...), class = "jaspPoolingUndefined", call = NULL))
 }
 
+.jaspCenteredEstimates <- function(q) {
+  estimate <- mean(q)
+  deviations <- q - estimate
+  scale <- max(abs(deviations))
+  if (is.infinite(scale)) {
+    # Subtracting the center can overflow although the estimates are finite.
+    scale <- max(abs(q))
+    deviations <- q / scale - estimate / scale
+  } else if (scale > 0) {
+    deviations <- deviations / scale
+  }
+  list(estimate = estimate, deviations = deviations, scale = scale)
+}
+
+.jaspReportedSpread <- function(spread, scale, variance = FALSE) {
+  value <- spread * scale
+  if (variance) value <- value^2
+  # A nonzero spread can have an unrepresentable variance.
+  if (!is.finite(value) || (value == 0 && spread > 0)) NA_real_ else value
+}
+
 # Scalar estimates and confidence intervals (Rubin) ----
 # Use a scalar estimate, its within-imputation SE and the complete-data residual df.
 .poolJaspScalar <- function(q, withinSE, completeDf, conf.level, null = 0) {
   # Center and change units before squaring SEs. Both variance components then
   # retain their precision even for a parameter reported in very small units.
-  estimate <- mean(q)
-  deviations <- q - estimate
-  scale <- max(abs(deviations), withinSE)
-  pooled <- mice::pool.scalar(deviations / scale, (withinSE / scale)^2, n = completeDf, k = 0L)
+  centered <- .jaspCenteredEstimates(q)
+  estimate <- centered$estimate
+  scale <- max(centered$scale, withinSE)
+  betweenScale <- centered$scale / scale
+  pooled <- mice::pool.scalar(centered$deviations * betweenScale, (withinSE / scale)^2, n = completeDf, k = 0L)
   if (!is.finite(pooled$t) || pooled$t <= 0 || !is.finite(pooled$df) || pooled$df <= 0)
     .jaspUndefined("Rubin pooling could not produce a positive finite variance and degrees of freedom.")
-  se <- sqrt(pooled$t) * scale
-  t <- (estimate - null) / se
+  se <- .jaspReportedSpread(sqrt(pooled$t), scale)
+  if (is.na(se))
+    .jaspUndefined("The pooled standard error is outside the numerical range.")
+  difference <- estimate - null
+  t <- if (is.finite(difference)) difference / se else estimate / se - null / se
   result <- list(estimate = estimate, se = se, t = t, df = pooled$df,
                  p = 2 * stats::pt(abs(t), pooled$df, lower.tail = FALSE))
-  # Convert back from working units. Form the MCSE/SE ratio before rescaling.
-  result$diagnostics <- list(within = (sqrt(pooled$ubar) * scale)^2,
-                             between = (sqrt(pooled$b) * scale)^2, total = se^2,
+  # Report between-imputation spread in its own units, even if it is tiny relative to the SE.
+  betweenSD <- sqrt(stats::var(centered$deviations))
+  mcse <- betweenSD / sqrt(pooled$m)
+  result$diagnostics <- list(within = .jaspReportedSpread(sqrt(pooled$ubar), scale, variance = TRUE),
+                             between = .jaspReportedSpread(betweenSD, centered$scale, variance = TRUE),
+                             total = .jaspReportedSpread(sqrt(pooled$t), scale, variance = TRUE),
                              riv = pooled$r, lambda = (1 + 1 / pooled$m) * pooled$b / pooled$t,
                              fmi = pooled$fmi, dfcom = completeDf, df = pooled$df,
-                             mcse = sqrt(pooled$b / pooled$m) * scale,
-                             mcseRatio = sqrt((pooled$b / pooled$m) / pooled$t))
+                             mcse = .jaspReportedSpread(mcse, centered$scale),
+                             mcseRatio = (mcse / sqrt(pooled$t)) * betweenScale)
   if (!is.null(conf.level)) {
     margin <- stats::qt((1 - conf.level) / 2, pooled$df, lower.tail = FALSE) * se
     result$lower <- estimate - margin
@@ -71,11 +99,12 @@
 # Joint zero hypotheses ----
 # Test the registered terms against zero. The term IDs, estimates, covariance and
 # complete-data df must describe the same hypothesis in every imputation.
-.readJaspJointOperands <- function(values, id) {
+.readJaspJointOperands <- function(values, id, supportsLikelihood = FALSE) {
   array <- function(value, label) {
-    result <- jsonlite::parse_json(.jaspPoolingString(value, label))
+    result <- tryCatch(jsonlite::parse_json(.jaspPoolingString(value, label)), error = function(e)
+      .jaspImputationFailure("operand", "Expected a JSON array for ", label, " in ", id, "."))
     if (!is.list(result) || !is.null(names(result)))
-      stop("Expected a JSON array for ", label, " in ", id, ".")
+      .jaspImputationFailure("operand", "Expected a JSON array for ", label, " in ", id, ".")
     result
   }
   number <- function(value) {
@@ -86,26 +115,41 @@
   terms <- .jaspPoolingNames(array(values$termIds, "tested term IDs"), "tested term IDs")
   k <- length(terms)
   q <- vapply(array(values$estimates, "joint estimates"), number, 0)
-  u <- array(values$covariance, "joint covariance")
-  if (!k || length(q) != k || length(u) != k)
-    .jaspImputationFailure("operand", "Joint estimates and covariance must match the tested terms for ", id, ".")
-  u <- t(vapply(u, function(row) {
-    if (!is.list(row) || !is.null(names(row)) || length(row) != k)
-      .jaspImputationFailure("operand", "Incomplete joint covariance matrix for ", id, ".")
-    vapply(row, .jaspPoolingOptionalNumber, 0, label = "joint covariance entry")
-  }, numeric(k)))
-  list(termIds = terms, estimates = q, covariance = u,
-       completeDf = values$completeDf)
+  if (length(q) != k || (!k && !supportsLikelihood))
+    .jaspImputationFailure("operand", "Joint estimates must match the tested terms for ", id, ".")
+  readCovariance <- function() {
+    u <- array(values$covariance, "joint covariance")
+    if (length(u) != k)
+      .jaspImputationFailure("operand", "Joint covariance must match the tested terms for ", id, ".")
+    t(vapply(u, function(row) {
+      if (!is.list(row) || !is.null(names(row)) || length(row) != k)
+        .jaspImputationFailure("operand", "Incomplete joint covariance matrix for ", id, ".")
+      vapply(row, .jaspPoolingOptionalNumber, 0, label = "joint covariance entry")
+    }, numeric(k)))
+  }
+  result <- list(termIds = terms, estimates = q, completeDf = values$completeDf)
+  u <- if (supportsLikelihood) tryCatch(readCovariance(), jaspImputationFailure = identity) else readCovariance()
+  if (inherits(u, "jaspImputationFailure"))
+    result$covarianceFailure <- conditionMessage(u)
+  else
+    result$covariance <- u
+  result
 }
 
 .poolJaspJoint <- function(rows, completeDf, conf.level, label) {
   k <- length(rows[[1L]]$termIds)
+  if (!k)
+    .jaspUndefined("This nested comparison cannot be expressed as a subset of coefficients tested against zero.")
   for (row in rows) {
+    if (!is.null(row$covarianceFailure))
+      .jaspUndefined("The coefficient-based comparison requires a valid covariance in every retained imputation. ",
+                     row$covarianceFailure)
     u <- row$covariance
     if (any(!is.finite(u)) || any(diag(u) <= 0))
       .jaspUndefined("The pooled test requires finite covariances and positive variances in every retained imputation.")
     correlation <- .scaleJaspCovariance(u, sqrt(diag(u)))
-    if (!isSymmetric(correlation) || inherits(try(chol(correlation), silent = TRUE), "try-error"))
+    if (any(!is.finite(correlation)) || !isSymmetric(correlation) ||
+        inherits(try(chol(correlation), silent = TRUE), "try-error"))
       .jaspUndefined("The covariance of the tested coefficients is asymmetric or singular in a retained imputation.")
   }
   # One restriction: square the pooled t and retain its Barnard-Rubin df.
@@ -134,14 +178,16 @@
   scale <- sqrt(diag(apply(u, c(1L, 2L), mean)))
   q <- q / scale
   u <- .scaleJaspCovariance(u, scale)
+  if (any(!is.finite(q)) || any(!is.finite(u)))
+    .jaspUndefined("Finite-df D1 operands are outside the numerical range after rescaling.")
   # The numerical kernel used by mice::D1; testConstraints() differentiates even identity constraints.
   kernel <- utils::getFromNamespace(".D1", "mitml")
   d1 <- tryCatch(kernel(Qhat = q, Uhat = u, df.com = completeDf),
                  error = function(e) .jaspUndefined("Finite-df D1 could not be calculated: ", conditionMessage(e)))
-  if (!is.finite(d1$F) || d1$F < 0 || !is.finite(d1$v) || d1$v <= 0)
+  if (!is.finite(d1$F) || d1$F < 0 || !is.finite(d1$v) || d1$v <= 0 || !is.finite(d1$r) || d1$r < 0)
     .jaspUndefined("Finite-df D1 is undefined for ", nrow(q), " tested coefficients with ",
                    ncol(q), " retained imputations (F = ", signif(d1$F, 4),
-                   ", denominator df = ", signif(d1$v, 4), ").")
+                   ", denominator df = ", signif(d1$v, 4), ", relative increase in variance = ", signif(d1$r, 4), ").")
   list(F = drop(d1$F), v = d1$v, r = d1$r)
 }
 
@@ -167,8 +213,16 @@
   pool = function(rows, df, level, label) {
     within <- vapply(rows, `[[`, 0, "estimate")
     if (all(is.na(within))) return(list(covariance = NA_real_))
+    within <- mean(within)
     between <- stats::cov(vapply(rows, `[[`, 0, "rowBeta"), vapply(rows, `[[`, 0, "columnBeta"))
-    list(covariance = mean(within) + (1 + 1 / length(rows)) * between)
+    inflation <- 1 + 1 / length(rows)
+    covariance <- within + inflation * between
+    if (!is.finite(covariance) && is.finite(within) && is.finite(between)) {
+      # Opposing components can give a finite total even if the inflated term overflows.
+      scale <- max(abs(within), abs(between))
+      covariance <- (within / scale + inflation * (between / scale)) * scale
+    }
+    list(covariance = covariance)
   }
 )
 
@@ -187,17 +241,29 @@
     tryCatch(jsonlite::fromJSON(raw), error = function(e) NULL)
   })
   size <- p * (p + 1) / 2
-  valid <- vapply(packed, function(x) is.numeric(x) && is.null(dim(x)) && length(x) == size &&
-                    all(is.finite(x)) && all(abs(x) <= 1 + 1e-10), FALSE)
+  unpack <- function(x) {
+    gram <- matrix(0, p, p)
+    gram[lower.tri(gram, diag = TRUE)] <- x
+    gram[upper.tri(gram)] <- t(gram)[upper.tri(gram)]
+    gram
+  }
+  tolerance <- function(lambda) 16 * .Machine$double.eps * p * max(1, lambda)
+  valid <- vapply(packed, function(x) {
+    if (!is.numeric(x) || !is.null(dim(x)) || length(x) != size ||
+        any(!is.finite(x)) || any(abs(x) > 1 + 1e-10))
+      return(FALSE)
+    gram <- unpack(x)
+    if (any(abs(diag(gram) - 1) > 1e-10)) return(FALSE)
+    lambda <- eigen(gram, symmetric = TRUE, only.values = TRUE)$values
+    all(lambda >= -tolerance(lambda))
+  }, FALSE)
   if (!all(valid)) {
     reasons[,] <- "A retained imputation lacks a valid scaled design cross-product for this model."
   } else {
-    gram <- matrix(0, p, p)
-    gram[lower.tri(gram, diag = TRUE)] <- Reduce(`+`, packed) / length(packed)
-    gram[upper.tri(gram)] <- t(gram)[upper.tri(gram)]
+    gram <- unpack(Reduce(`+`, packed) / length(packed))
     eig <- eigen(gram, symmetric = TRUE)
     lambda <- eig$values
-    tol <- 16 * .Machine$double.eps * p * max(1, lambda)
+    tol <- tolerance(lambda)
     if (any(abs(diag(gram) - 1) > 1e-10) || any(lambda < -tol)) {
       reasons[,] <- "The combined matrix is not a scaled design cross-product."
     } else {
@@ -240,7 +306,8 @@
   statistics = list(F = 0, df1 = 0L, df2 = 0, p = 0, method = ""),
   readInputs = function(values, id) {
     if (!is.numeric(values$full) || !is.numeric(values$reduced) || !is.numeric(values$testDf) ||
-        values$testDf < 1 || values$testDf != trunc(values$testDf))
+        !is.finite(values$testDf) || values$testDf < 1 || values$testDf > .Machine$integer.max ||
+        values$testDf != trunc(values$testDf))
       .jaspImputationFailure("operand", "Invalid likelihood comparison for ", id, ".")
     values
   },
@@ -254,20 +321,28 @@
         .jaspUndefined("The full model has a lower log-likelihood than its nested reference.")
       2 * max(0, delta)
     }, 0)
+    if (any(!is.finite(lr)))
+      .jaspUndefined("A likelihood-ratio statistic is outside the numerical range.")
     test <- utils::getFromNamespace(".D2", "mitml")(d = lr, k = k)
+    equalRatios <- all(lr == lr[1L])
+    if (!is.finite(test$F) || !is.finite(test$r) || is.na(test$v) || test$v <= 0 ||
+        (!equalRatios && (test$r <= 0 || !is.finite(test$v))))
+      .jaspUndefined("D2 could not produce a finite test statistic and a valid denominator df.")
+    # mitml::testModels retains finite negative D2 statistics and reports p = 1 for them.
     list(F = test$F, df1 = k, df2 = test$v, p = stats::pf(test$F, k, test$v, lower.tail = FALSE),
          method = "D2", diagnostics = list(d2Restrictions = k, d2Riv = test$r, d2Df = test$v))
   }
 )
 
-# New model-comparison records can be pooled either way without fitting again.
-# Older single-method records continue to use their declared rule by default.
+# The runner selects the Wald or likelihood method after capture.
 .jaspPoolingRules$modelComparison <- list(
   requiredInputs = c(.jaspPoolingRules$jointZero$requiredInputs, .jaspPoolingRules$likelihoodD2$requiredInputs),
   nullableInputs = c("full", "reduced"), statistics = .jaspPoolingRules$jointZero$statistics,
   readInputs = function(values, id) {
-    joint <- .readJaspJointOperands(values, id)
-    if (!is.numeric(values$testDf) || values$testDf != length(joint$termIds))
+    values <- .jaspPoolingRules$likelihoodD2$readInputs(values, id)
+    # A nested comparison can have valid likelihoods without a zero-coefficient Wald form.
+    joint <- .readJaspJointOperands(values, id, supportsLikelihood = TRUE)
+    if (length(joint$termIds) && values$testDf != length(joint$termIds))
       .jaspImputationFailure("model", "Likelihood and coefficient restrictions disagree for ", id, ".")
     c(joint, values[c("full", "reduced", "testDf")])
   }
@@ -289,11 +364,17 @@
     if (all(se == 0)) {
       # A variable can be constant within every completed dataset.
       m <- length(q)
-      betweenSD <- stats::sd(q)
-      totalSE <- betweenSD * sqrt(1 + 1 / m)
-      return(list(estimate = mean(q), se = totalSE, diagnostics = list(
-        within = 0, between = betweenSD^2, total = totalSE^2, dfcom = df,
-        mcse = betweenSD / sqrt(m), mcseRatio = if (betweenSD > 0) 1 / sqrt(m + 1) else 0)))
+      centered <- .jaspCenteredEstimates(q)
+      b <- stats::var(centered$deviations)
+      totalSD <- sqrt((1 + 1 / m) * b)
+      se <- .jaspReportedSpread(totalSD, centered$scale)
+      if (is.na(se))
+        .jaspUndefined("The pooled standard error is outside the numerical range.")
+      return(list(estimate = centered$estimate, se = se, diagnostics = list(within = 0,
+        between = .jaspReportedSpread(sqrt(b), centered$scale, variance = TRUE),
+        total = .jaspReportedSpread(totalSD, centered$scale, variance = TRUE), dfcom = df,
+        mcse = .jaspReportedSpread(sqrt(b / m), centered$scale),
+        mcseRatio = if (b > 0) 1 / sqrt(m + 1) else 0)))
     }
     .poolJaspScalar(q, se, df, NULL)
   }

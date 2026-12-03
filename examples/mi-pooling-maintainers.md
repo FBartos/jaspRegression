@@ -6,9 +6,9 @@ This guide describes the module changes once jaspBase and the pooling runner pro
 
 Choose a table whose rows identify the same quantities, in the same order, in every completed dataset. Decide what each pooled column should report. For example, a casewise mean Cook’s distance needs just two existing cells per fit, its ID and distance.
 
-1. At the analysis entry point, use the capture-enabled parent supplied by the integration. In this branch Linear Regression sets it once with `modelContainer <- miCapture(modelContainer, option = "miPooling", enabled = ready && isTRUE(options$miPooling))`. Keep the returned parent. Supplying the option name lets the table refresh its metadata when capture is toggled. An ordinary parent defaults to capture off.
+1. At the start of each analysis evaluation, call `miCapture()` on each container that owns annotated tables and keep the returned container. For example, Linear Regression uses `modelContainer <- miCapture(modelContainer, option = "miPooling", enabled = ready && isTRUE(options$miPooling))`. This starts a fresh model registry even when the native container is reused. Child containers need their own capture context. Supplying the option name lets their tables refresh when capture is toggled.
 2. Pass that parent to the existing table constructor. Declare each role in the column’s own `addColumnInfo()`, including columns created in loops and shared helpers. Keep the ordinary titles, types, formats, overtitles, dependencies and display conditions.
-3. Fill the ordinary table from the existing analysis calculation. Keep the unrounded numerical values. With casewise output, emit the full ordered case roster during capture, even if the ordinary analysis offers a threshold filter.
+3. Declare any table-level options before filling the table from the existing analysis calculation. Use `setData()` to replace the data or `addRows()` to append. Keep the unrounded numerical values. With casewise output, emit the full ordered case roster during capture, even if the ordinary analysis offers a threshold filter.
 
 For example, this helper expects a data frame with columns `caseN` and `cooksDistance`. Its caller supplies the parent and the cutoff already chosen by the analysis.
 
@@ -36,7 +36,7 @@ The first argument to `mi()` describes the statistical meaning. The ordinary JAS
 | Descriptive point summaries | `mi("gen")`, `mi("gen", pool = "rms")`, `mi("gen", pool = "common")` | The default `"mean"` averages aligned numerical cells. Use RMS for nonnegative scales such as SD or RMSE, and common for an invariant quantity. A standardized coefficient with only a point estimate uses the mean. |
 | Threshold percentage alongside a mean | `mi("gen", threshold = cutoff)` or `mi("gen", threshold = c(lower, upper))` | Supply a finite cutoff for strictly greater than, or two finite ordered bounds for strictly outside the closed interval. For signed DFBETAS use `c(-1, 1)`. Each fit uses its own unrounded value and cutoff. Undefined values leave the percentage denominator, and zero defined values give NA. The percentage column uses native `pc` formatting. |
 | Sample mean with uncertainty | `mi("id")`, `mi("mean")`, `mi("se")`, `mi("n")` | Supply the completed-data sample mean, its nonnegative sampling SE and a sample size of at least two. The adapter uses complete-data df = N − 1 and reports the common N. An SD column can independently use `mi("gen", pool = "rms")`. |
-| Regression coefficients | `mi("model")`, `mi("id")`, `mi("coef")`, `mi("se")` | The row supplies a finite estimate and positive SE, and the registered fit supplies positive residual df. Mark displayed test and interval columns with `t`, `p`, `lower` and `upper`. Set `level = options$coefficientCiLevel` on the lower limit, as a fraction such as 0.95. The rule recomputes inference from pooled uncertainty. |
+| Regression coefficients | `mi("model")`, `mi("id")`, `mi("coef")`, `mi("se")` | The row supplies a finite estimate and positive SE, and the registered fit supplies positive residual df. Mark displayed test and interval columns with `t`, `p`, `lower` and `upper`. Declare the fraction on either limit, for example `mi("lower", level = options$coefficientCiLevel)`. Levels on both limits must agree. |
 | Scalar contrast family | `mi("id")`, `mi("coef")`, `mi("se")`, `mi("df")` | Each row supplies its own estimate, SE and positive complete-data df. Add optional test and interval roles as above. Before filling, call `tab$mi(family = tableId, adjust = method, null = 0)`. Supply the adjustment from the analysis options. Supported values are `"none"` (default), `"holm"`, `"hommel"` and `"bonferroni"`. A finite numeric null applies to the whole family. Adjustment applies to pooled p-values and intervals are pointwise. |
 | Nested F test | `mi("F", test = "overall")` or `mi("F", ref = ...)` | Declare the hypothesis once on F. Model Summary binds `df1`, `df2` and `p` to the same test. Overall ANOVA uses `id` for the row type and one `df` column for regression, residual and total df. See the reference choices below. |
 | Explained variance | `mi("R2")`, `mi("R2", adjusted = TRUE)`, `mi("R")` | For an unweighted intercept model, raw and adjusted R² use Fisher signed-root point pooling. The adjusted role allows negative inputs. Model R is the root from the unadjusted R² calculation and requires its R² column. |
@@ -44,7 +44,7 @@ The first argument to `mi()` describes the statistical meaning. The ordinary JAS
 | Coefficient covariance | `mi("model")`, `mi("id")`, `mi("cov", term = coefficientId)` | Mark each covariance column with its coefficient coordinate. The adapter combines the table’s within-fit covariances with the between-fit covariance of the matching estimates. |
 | Collinearity | `mi("model")`, `mi("id")`, `mi("eigenvalue")`, `mi("conditionIndex")`, `mi("varianceProportion", term = coefficientId)` | On the table, declare `tab$mi(scaledCrossproduct = function(fit) ...)`. Return a symmetric cross-product using the ordinary table’s scaling, with row and column names in fitted coefficient order. The rule decomposes the average matrix once per model. |
 
-Plain ID-keyed tables and scalar contrast families support `setData()` and `addRows()`. A plain ID-keyed arithmetic mean becomes a footnoted NA if any retained fit lacks that value. Other cases and outputs keep the same retained fits. The threshold percentage can still be defined for that cell.
+A plain ID-keyed arithmetic mean becomes a footnoted NA if any retained fit lacks that value. Other cases and outputs keep the same retained fits. The threshold percentage can still be defined for that cell.
 
 **Choose the quantity before annotating a numerical column.** Average the displayed point values when the target is a typical completed-fit summary (for example a minimum, maximum or signed diagnostic). For an SD that represents within-fit spread, use `mi("gen", pool = "rms")`: average the within-fit variances and take their square root. Use `mi("gen", pool = "common")` for a fixed N. A sampling SE paired with an estimate uses `mi("se")` and the inferential rule for that estimate. A signed correlation and an unsigned multiple-correlation magnitude also represent different quantities, even if both columns display numbers between zero and one in the example data.
 
@@ -52,17 +52,17 @@ Plain ID-keyed tables and scalar contrast families support `setData()` and `addR
 
 ## Add model information only where the layout needs it
 
-For the demonstrated model-backed tables, register each eligible ordinary `lm` once, in the analysis’s model order, before creating its tables. Use distinct stable IDs and the labels that will appear in the model column. Keep the returned container on each registration. The analysis certifies the fitted models and nesting. Reuse the same observations, factor coding and fixed weights across imputations. The model adapter checks the ordered coefficient names and estimability. For a comparison it supplies the signed tested estimates, their within-fit covariance, complete-data df, the full and reference log-likelihoods and their parameter-count difference. Hiding the Coefficients table still leaves these inputs available.
+Register each eligible ordinary `lm` once per evaluation in the analysis’s model order, before creating its tables. Use distinct stable IDs and the labels that will appear in the model column. Keep the returned container on each registration. Reuse the same observations, factor coding and fixed weights across imputations. The model adapter checks the coefficient names and estimability. Its `weighted` argument is a single logical value, defaulting to whether the fit has weights. Linear Regression supplies the flag explicitly because its unweighted fits can carry a vector of ones.
 
 ```r
 if (ready && isTRUE(options$miPooling)) {
   for (block in model)
     modelContainer <- registerMiModel(modelContainer, id = paste0("model", block$number - 1L),
-                                      label = block$title, fit = block$fit, weights = options$weights)
+                                      label = block$title, fit = block$fit, weighted = nzchar(options$weights))
 }
 ```
 
-Use `addRows()` for these layouts. On coefficient or covariance rows, pass the fitted coefficient name as `miKey`, one key per row in a batch. For ANOVA, pass the existing machine row type (`"Regression"`, `"Residual"`, `"Total"`). A one-row-per-model summary already has a unique model label. The `term` argument on a matrix column identifies its **column** coordinate. The row’s `miKey` identifies its **row** coordinate. See the [regression constructors and row writers](../R/regressionlinear.R).
+Both `setData()` and `addRows()` support model-backed tables. The summary binds by model label. For coefficient, covariance and ANOVA rows, use stable row IDs or supply an explicit `miKey` if the table shows display labels. Use one key per row in a batch. The coefficient key is the fitted coefficient name, and the ANOVA keys are `"Regression"`, `"Residual"` and `"Total"`. On a matrix column, `term` identifies the **column** coefficient. The row key identifies the **row** coefficient. See the [regression constructors and row writers](../R/regressionlinear.R).
 
 | Declaration on the F column | Comparison |
 |---|---|
@@ -71,7 +71,7 @@ Use `addRows()` for these layouts. On coefficient or covariance rows, pass the f
 | `mi("F", ref = "first")` | Compare later models with the first displayed block. The first row has no comparison. |
 | `mi("F", ref = miModel("base"))` | Compare with a named registered fit. An undisplayed baseline can be registered with `id = "base", referenceOnly = TRUE`. |
 
-When a display option hides F Change but leaves associated df or p visible, keep the F declaration and pass `visible = options$fChange` to `addColumnInfo()`. The hypothesis remains available. A table may use its own cells and registered model summaries independently of which other tables the user shows.
+When a display option hides F Change but leaves associated df or p visible, keep the F declaration and pass `visible = options$fChange` to `addColumnInfo()`. The hypothesis remains available. Model comparisons use registered fit metadata even when the Coefficients table is hidden. The adapter checks nesting for an explicit reference fit. If nested factor terms are recoded, D2 can use the full and reference log-likelihoods and parameter-count difference. The coefficient rule requires that the hypothesis can be expressed by selected full-model coefficients equal to zero.
 
 ## What the runner configures
 
@@ -80,9 +80,9 @@ The module computes one ordinary analysis at a time. The runner reuses one optio
 | Pooler setting | Where it applies |
 |---|---|
 | `rules = list()` | Default model comparison is `"coefficient"`. One restriction uses the squared pooled t, several use the joint D1 Wald test. `rules = list(model_comparison = "likelihood")` selects D2 from the full and reference maximized log-likelihoods and parameter-count difference. Both choices use the same completed analyses. |
-| `on_failure = "error"` or `"drop"` | The default stops on an incompatible imputation. Drop mode removes the whole failed run and records its reason. All tables share the retained set and at least two imputations must survive. |
+| `on_failure = "error"` or `"drop"` | The default stops on an incompatible imputation. Drop mode can exclude a whole failed run and records its reason. All tables share the retained set and at least two imputations must survive. Declaration errors make the affected table unavailable. A calculation that is undefined after selection affects only the cells that need it. |
 | `diagnostics = TRUE` | Adds optional rule-specific companion tables in `poolJaspAnalysis()`. They are off by default. Scalar Monte Carlo precision warnings can appear on the primary table in either mode. |
-| `conf.level` | The report uses the table’s declared CI level, or 0.95 by default. An explicit override must agree with a declared level. The numerical interface `poolJaspResults()` defaults to 0.95 and returns `pooled[[tableId]][[outputId]]`. |
+| `conf.level` | Both interfaces use each table’s declared CI level by default. Where there is no declared level, they use 0.95 or the supplied `conf.level`. An explicit value must agree with every applicable declaration. `poolJaspResults()` returns `pooled[[tableId]][[outputId]]`. |
 
 ## Verify the analysis change
 
@@ -90,4 +90,10 @@ The module computes one ordinary analysis at a time. The runner reuses one optio
 2. Build `reference <- jaspPoolingReference(fullStructureRun)` and run `validateJaspPoolingDeclarations(reference)` in development. It identifies invalid declarations and display bindings by table.
 3. Pool at least two completed runs with differing values. Check one case, term or hypothesis against an independent calculation. For a threshold, include an exact-boundary value and an undefined value. For a multi-model table, exercise the first comparison and at least one subsequent block.
 
-The branch includes [numerical and failure-scope checks](check-mi-pooling.R), [ordinary and pooled display checks](check-mi-display.R), and a [worked scalar contrast family](../inst/examples/mi-lm-contrasts.R). For a new fit class, hypothesis or statistic, identify its estimand, within-imputation uncertainty and required adapter before assigning an inferential role. The [prototype scope and porting notes](mi-pooling.md) list working examples and proposed extensions.
+With the example dependencies available, run these quick checks from the module root.
+
+- Use `source("examples/check-mi-rules.R")` for the pooling calculations.
+- Use `testthat::test_file("tests/testthat/test-mi-reader.R")` for result parsing and failure scope.
+- Use `testthat::test_file("tests/testthat/test-mi-capture.R")` for the native table API with the current module installed.
+
+The [full pooling checks](check-mi-pooling.R), [Chromium display checks](check-mi-display.R), and [worked scalar contrast family](../inst/examples/mi-lm-contrasts.R) exercise the wider workflow. The [prototype scope and porting notes](mi-pooling.md) list additional examples.

@@ -35,7 +35,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (ready && isTRUE(options$miPooling)) {
     for (block in model)
       modelContainer <- registerMiModel(modelContainer, id = paste0("model", block$number - 1L),
-                                        label = block$title, fit = block$fit, weights = options$weights)
+                                        label = block$title, fit = block$fit, weighted = nzchar(options$weights))
   }
 
   # these output elements show statistics of all the lm fits
@@ -265,9 +265,9 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (options$rSquaredChange)
     summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3",
                                mi = mi("derived", from = "R2", operation = "difference", ref = "previous", first = 0))
-  summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
-                             mi = mi("F", ref = "previous"), visible = options$fChange)
   if (options$rSquaredChange || options$fChange) {
+    summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
+                               mi = mi("F", ref = "previous"), visible = options$fChange)
     summaryTable$addColumnInfo(name = "df1",  title = gettext("df1"),                   type = "integer", mi = mi("df1"))
     summaryTable$addColumnInfo(name = "df2",  title = gettext("df2"),                   type = "integer", mi = mi("df2"))
     summaryTable$addColumnInfo(name = "p",    title = gettext("p"),                     type = "pvalue", mi = mi("p"))

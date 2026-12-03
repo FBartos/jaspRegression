@@ -1,0 +1,191 @@
+context("Multiple-imputation table capture")
+
+# The reader is a standalone example. Loading its functions needs no MI setup.
+reader <- testthat::test_path("..", "..", "inst", "examples", "poolJaspResults.R")
+if (!file.exists(reader)) reader <- system.file("examples", "poolJaspResults.R", package = "jaspRegression")
+source(reader, local = TRUE)
+mi <- jaspRegression:::mi
+
+test_that("capture refreshes registered fits on a reused container", {
+  # Reuse one native container as the analysis does after a display option change.
+  fit <- lm(mpg ~ wt, mtcars)
+  native <- jaspBase:::create_cpp_jaspResults("Capture checks", NULL)
+  cached <- jaspBase:::jaspResultsR$new(native)
+  cached <- jaspRegression:::miCapture(cached, enabled = TRUE)
+  cached <- jaspRegression:::registerMiModel(cached, "fit", fit)
+  expect_error(jaspRegression:::registerMiModel(cached, "fit", fit), "distinct")
+  cached <- jaspRegression:::miCapture(cached, enabled = TRUE)
+  cached <- jaspRegression:::registerMiModel(cached, "fit", fit)
+  expect_named(attr(cached, "miModels"), "fit")
+})
+
+captureNativeTables <- function(fit, enabled = TRUE, register = TRUE, missingContrast = FALSE) {
+  native <- jaspBase:::create_cpp_jaspResults("Native writes", NULL)
+  parent <- jaspRegression:::miCapture(jaspBase:::jaspResultsR$new(native), enabled = enabled)
+  if (register) parent <- jaspRegression:::registerMiModel(parent, "fit", fit, label = "Fit A")
+  makeTable <- function(id, declarations) {
+    table <- jaspRegression:::createJaspTable(id, parent = parent)
+    for (field in names(declarations)) {
+      role <- declarations[[field]]$stat
+      type <- if (length(role) == 1L && role %in% c("model", "id")) "string" else "number"
+      table$addColumnInfo(field, type = type, mi = declarations[[field]])
+    }
+    parent[[id]] <- table
+    table
+  }
+
+  cases <- data.frame(case = c("B", "A"), score = c(2, 4))
+  batch <- function(rows) setNames(lapply(seq_len(nrow(rows)), function(i) as.list(rows[i, , drop = FALSE])),
+                                   paste0("row", seq_len(nrow(rows))))
+  plain <- makeTable("plain", list(case = mi("id"), score = mi("gen")))
+  plain$addRows(batch(cases))
+
+  coefficient <- list(fitted = mi("model"), term = mi("id"), p = mi("coef"), std = mi("se"),
+                      prob = mi("p"), freedom = mi("df"), ratio = mi("t"), lo = mi("lower"),
+                      hi = mi("upper", level = 0.90))
+  rows <- data.frame(fitted = "Fit A", term = names(coef(fit)), p = unname(coef(fit)),
+                     std = unname(coef(summary(fit))[, 2L]), prob = 0, freedom = 0, ratio = 0, lo = 0, hi = 0)
+  for (id in c("frame", "columns", "batch", "append", "replaced", "translated", "broken")) {
+    table <- makeTable(id, coefficient)
+    switch(id,
+      frame = table$setData(rows),
+      columns = table$setData(as.list(rows)),
+      batch = table$addRows(batch(rows)),
+      append = { table$setData(rows[FALSE, ]); table$addRows(rows[1, ]); table$addRows(rows[2, ]) },
+      replaced = {
+        table$addRows(rows, miKey = "wrong length")
+        table$setData(NULL)
+        table$setData(rows[2:1, ])
+        table$setData(rows)
+      },
+      translated = table$setData(transform(rows, term = c("Constant", "Poids")), miKey = rows$term),
+      broken = {
+        table$addRows(rows[1L, ])
+        table$addRows(rows[2L, ], miKey = "mispelled")
+      })
+  }
+  bad <- makeTable("bad", list(case = mi(c("id", "gen")), score = mi("gen")))
+  bad$setData(cases)
+  ci <- coefficient
+  ci$lo <- mi("lower", level = 0.95)
+  makeTable("conflict", ci)$setData(rows)
+  cov <- makeTable("typo", list(fitted = mi("model"), term = mi("id"), score = mi("cov", term = "wtt")))
+  cov$addRows(list(fitted = "Fit A", term = "wt", score = 2))
+
+  cor <- makeTable("cor", list(fitted = mi("model"), term = mi("id"), effect = mi("cor")))
+  cor$setData(data.frame(fitted = "Fit A", term = "Poids", effect = 0.5), miKey = "wt", miScale = "signed")
+
+  if (register) parent <- jaspRegression:::registerMiModel(parent, "second", fit, label = "Fit B")
+  summary <- makeTable("summary", list(fitted = mi("model"), score = mi("gen")))
+  summary$addRows(data.frame(fitted = c("Fit A", "Fit B"), score = c(7, 3)))
+  alias <- makeTable("alias", list(fitted = mi("model"), modelId = mi("R2"), model = mi("gen"),
+    change = mi("derived", from = "modelId", operation = "difference", ref = "previous", first = 0)))
+  alias$setData(data.frame(fitted = c("Fit A", "Fit B"), modelId = c(0.25, 0.36), model = 2:3,
+                           change = c(0.25, 0.11)))
+
+  contrast <- makeTable("contrast", list(case = mi("id"), beta = mi("coef"), se = mi("se"),
+                                        df = mi("df"), point = mi("gen", threshold = 1)))
+  contrast$mi(family = "pair")
+  contrast$setData(data.frame(case = "B - A", beta = 2, se = 1, df = 12,
+                              point = if (missingContrast) NA_real_ else 2))
+  late <- makeTable("late", list(case = mi("id"), beta = mi("gen")))
+  late$addRows(list(case = "A", beta = 2))
+  late$addColumnInfo("extra", type = "number", mi = mi("gen"))
+  late$addRows(list(case = "B", beta = 3, extra = 4))
+  noLevel <- coefficient
+  noLevel$hi <- mi("upper")
+  makeTable("noLevel", noLevel)$setData(rows)
+  native$complete()
+  jsonlite::parse_json(native$getResults())
+}
+
+test_that("native replacements, appends and named batches preserve and pool their displayed rows", {
+  fit <- lm(mpg ~ wt, mtcars)
+  on <- captureNativeTables(fit)
+  off <- captureNativeTables(fit, enabled = FALSE)
+  for (id in names(on$results)) {
+    captured <- on$results[[id]]
+    ordinary <- off$results[[id]]
+    if (!is.list(captured) || is.null(captured$schema)) next
+    expect_identical(captured$schema, ordinary$schema)
+    visible <- lapply(captured$data, function(row) row[!startsWith(names(row), ".mi")])
+    expect_identical(visible, ordinary$data)
+  }
+  ref <- jaspPoolingReference(on)
+  expect_setequal(names(.jaspDeclarationIssues(ref$groups)), c("bad", "broken", "conflict", "typo", "late", "noLevel"))
+  expect_match(ref$groups$broken$error, "mispelled")
+  expect_match(ref$groups$conflict$error, "confidence level")
+  expect_match(ref$groups$typo$error, "wtt")
+  expect_match(ref$groups$bad$error, "column case")
+  expect_match(ref$groups$late$error, "before filling")
+  expect_match(ref$groups$noLevel$error, "confidence level")
+  unregistered <- jaspPoolingReference(captureNativeTables(fit, register = FALSE))
+  expect_match(unregistered$groups$frame$error, "Register the model")
+  expect_null(unregistered$groups$plain$error)
+
+  runs <- list(on, captureNativeTables(fit, missingContrast = TRUE))
+  values <- poolJaspResults(runs, ref, conf.level = 0.90)
+  report <- poolJaspAnalysis(runs, ref)
+  expect_equal(values$contrast$pair$beta, 2)
+  expect_true(is.na(values$contrast$point$point))
+  expect_equal(values$contrast$point$point_threshold, 1)
+  expect_identical(values$plain$score$case, c("B", "A"))
+  expect_identical(values$summary$score$modelId, c("fit", "second"))
+  expect_equal(values$alias$modelFit$modelId.1, c(0.25, 0.36))
+  expect_equal(values$alias$model$model.1, 2:3)
+  expect_equal(values$alias$change$change, c(0.25, 0.11))
+  expect_identical(values$cor$effect$termId, "wt")
+  for (id in c("frame", "columns", "batch", "append", "replaced", "translated")) {
+    out <- values[[id]]$coefficients
+    expect_equal(out$p, unname(coef(fit)))
+    expect_equal(out$ratio, out$p / out$std)
+    expect_equal(out$prob, 2 * pt(-abs(out$ratio), out$freedom))
+    expect_equal(out$hi, out$p + qt(.95, out$freedom) * out$std)
+    expect_identical(out$termId, names(coef(fit)))
+    for (field in c("p", "ratio", "freedom", "prob", "lo", "hi"))
+      expect_equal(vapply(report$results[[id]]$data, `[[`, 0, field), out[[field]])
+  }
+})
+
+test_that("recoded nested models retain likelihood inputs", {
+  # Adding main effects recodes the existing factor interaction. These are
+  # nested model spaces even though a subset of coefficient names cannot express
+  # the Wald test. The likelihood inputs still describe the actual nested fit.
+  cars <- transform(mtcars, cyl = factor(cyl))
+  reduced <- lm(mpg ~ wt:cyl, cars)
+  full <- lm(mpg ~ wt + cyl + wt:cyl, cars)
+  parent <- jaspRegression:::registerMiModel(list(), "reduced", reduced)
+  parent <- jaspRegression:::registerMiModel(parent, "full", full)
+  models <- attr(parent, "miModels")
+  joint <- jaspRegression:::.miJointRow(models$full, models$reduced, "blockChange")
+  expect_identical(joint$.miRole, "blockChange")
+  expect_identical(joint$.miTermIds, "[]")
+  expect_identical(joint$.miEstimates, "[]")
+  expect_identical(joint$.miCovariance, "[]")
+  expect_equal(joint$.miTestDf, full$rank - reduced$rank)
+  expect_equal(joint$.miLogLik, as.numeric(logLik(full)))
+  expect_equal(joint$.miReferenceLogLik, as.numeric(logLik(reduced)))
+  expect_identical(jaspRegression:::.miJointRow(models$full, models$full, "blockChange")$.miRole, "skip")
+  unrelated <- jaspRegression:::registerMiModel(list(), "other", lm(mpg ~ hp, cars))
+  expect_error(jaspRegression:::.miJointRow(models$full, attr(unrelated, "miModels")$other, "blockChange"), "not nested")
+})
+
+test_that("covariance, design and case diagnostics preserve escaped predictor names", {
+  field <- 'my "\u010d"\\\\weight'
+  dat <- mtcars
+  names(dat)[names(dat) == "wt"] <- field
+  predictors <- as.formula(call("~", as.name(field)))
+  model <- list(list(name = "model0", title = "A", components = list(field)))
+  result <- jaspTools::runAnalysisSyntax(jaspRegression::RegressionLinear(data = dat, dependent = ~ mpg,
+    covariates = predictors, modelTerms = model, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE,
+    residualCasewiseDiagnostic = TRUE, residualCasewiseDiagnosticType = "allCases", dfbetas = TRUE,
+    miPooling = TRUE), view = FALSE, quiet = TRUE)
+  expect_identical(result$status, "complete")
+  reference <- jaspPoolingReference(result)
+  expect_true(validateJaspPoolingDeclarations(reference))
+  out <- poolJaspResults(list(result, result), reference)
+  expect_null(attr(out, "tableErrors"))
+  expect_true(paste0("covariance:", field) %in% names(out$modelContainer_coeffCovMatrixTable))
+  expect_true(field %in% names(out$modelContainer_collinearityTable[[1L]]))
+  expect_true(paste0("DFBETAS_", field) %in% names(out$modelContainer_influenceTable))
+})

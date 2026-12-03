@@ -1,13 +1,7 @@
-# Exercise the native bindings on the reference layout, without fitting models
-# or pooling synthetic statistics. NA placeholders keep every numeric cell empty.
+# Validate the same bindings that will be used to render the pooled table.
 .validateJaspDisplay <- function(source, jobs) {
-  outputs <- lapply(jobs, list)
-  .jaspReportConfidenceLevel(list(list(outputs = outputs)), NULL)
-  values <- lapply(jobs, function(job) {
-    columns <- lapply(job$columns, function(stat) rep(NA_real_, length(job$keys)))
-    as.data.frame(c(job$carry, columns), optional = TRUE)
-  })
-  .renderJaspPoolingTable(list(source), outputs, values)
+  .jaspReportConfidenceLevel(list(list(outputs = lapply(jobs, list))), NULL)
+  .jaspDisplayBindings(source, jobs)
   invisible(TRUE)
 }
 
@@ -37,6 +31,8 @@
     stop("Expected a native display recipe for ", id, ".", call. = FALSE)
   if (!is.null(display$note))
     .jaspPoolingString(display$note, "display note")
+  if (!is.null(display$confLevel))
+    .checkJaspConfidenceLevel(display$confLevel)
   display
 }
 
@@ -96,129 +92,36 @@
   .stripJaspPoolingFields(result)
 }
 
-.renderJaspPoolingTable <- function(sources, outputs, pooled, diagnostics = FALSE) {
-  table <- sources[[1L]]
-  jobs <- lapply(outputs, `[[`, 1L)
-  if (any(vapply(jobs, function(job) identical(job$rule, "combinedDesign"), FALSE)))
-    table$title <- gettext("Collinearity diagnostics of the combined design")
-  displays <- lapply(jobs, function(job) job$declaration$display)
-
-  # Start from the original labels, groups and column formats.
-  source <- table[["data"]]
-  fields <- table[["schema"]][["fields"]]
+.jaspDisplayBindings <- function(table, jobs) {
+  source <- table$data
+  fields <- table$schema$fields
   columns <- vapply(fields, `[[`, "", "name")
-  labels <- unique(unlist(lapply(displays[names(jobs)], function(display) {
-    .jaspPoolingNames(display$labels, "display labels")
-  }), use.names = FALSE))
-  if (!all(labels %in% columns))
+  displays <- Map(.jaspDisplayRecipe, jobs, names(jobs))
+  labels <- lapply(displays, function(display) .jaspPoolingNames(display$labels, "display labels"))
+  allLabels <- unique(unlist(labels, use.names = FALSE))
+  if (!all(allLabels %in% columns))
     stop("A display label is missing from the schema of ", table$name, ".", call. = FALSE)
 
-  rowFormat <- c(".isNewGroup", ".isNewSubGroup", ".rowLevel", ".footnotes")
-  if (any(vapply(source, function(row) identical(row$.miPerFitFootnotes, "true"), FALSE))) {
-    table$footnotes <- list()
-    rowFormat <- setdiff(rowFormat, ".footnotes")
-  }
-  blank <- stats::setNames(lapply(fields[!columns %in% labels], function(field) {
-    # JASP expects a typed value object in a mixed column, including blanks.
-    if (identical(field$type, "mixed")) list(type = "string", value = "") else NULL
-  }), columns[!columns %in% labels])
-  rows <- lapply(source, function(row) c(row[names(row) %in% c(labels, rowFormat)], blank))
-  written <- matrix(FALSE, length(rows), length(columns), dimnames = list(NULL, columns))
-  failed <- written
-  failures <- character()
-  cellMethods <- matrix("", length(rows), length(columns), dimnames = list(NULL, columns))
-  available <- Reduce(`|`, lapply(sources, function(run)
-    .jaspNumericCellPresence(run$data, fields, columns)))
-  fractional <- rep(FALSE, length(fields))
-  names(fractional) <- columns
-  tableNotes <- character()
-  diagnosticRows <- list()
-  precisionWarnings <- character()
-  thresholdFields <- list()
-
-  select <- function(where, data = source) {
-    if (is.null(where)) return(seq_along(data))
+  select <- function(where, id) {
+    if (is.null(where)) return(seq_along(source))
     if (!is.list(where) || length(where) != 2L || !setequal(names(where), c("field", "value")))
-      stop("Invalid display row selector for ", table$name, ".", call. = FALSE)
+      stop("Invalid display row selector for ", id, ".", call. = FALSE)
     field <- .jaspPoolingString(where$field, "display selector field")
+    if (length(source) && !all(vapply(source, function(row) field %in% names(row), FALSE)))
+      stop("A display row selector uses a missing field ", field, " for ", id, ".", call. = FALSE)
     value <- .jaspPoolingValue(where$value, "display selector value")
-    which(vapply(data, function(row) identical(.jaspPoolingValue(row[[field]], field), value), FALSE))
+    which(vapply(source, function(row) identical(.jaspPoolingValue(row[[field]], field), value), FALSE))
   }
 
-  writeCells <- function(target, mapping, values, id) {
-    mapping <- .jaspPoolingNames(mapping, "display cells", named = TRUE)
-    if (!all(mapping %in% names(jobs[[id]]$columns)) || any(names(mapping) %in% labels))
-      stop("Invalid display cells for ", id, ".", call. = FALSE)
-    mapping <- mapping[names(mapping) %in% columns]
-    if (anyNA(target) || anyDuplicated(target) || any(written[target, names(mapping), drop = FALSE]))
-      stop("Could not uniquely bind pooled cells for ", id, ".", call. = FALSE)
-
-    wrote <- FALSE
-    reason <- attr(values, "poolingFailure", exact = TRUE)
-    for (column in names(mapping)) {
-      cellReasons <- if (is.matrix(reason)) reason[, mapping[[column]]] else reason
-      valuesToWrite <- values[[mapping[[column]]]]
-      field <- fields[[match(column, columns)]]
-      fractional[[column]] <<- fractional[[column]] ||
-        (is.numeric(valuesToWrite) && any(valuesToWrite != trunc(valuesToWrite), na.rm = TRUE))
-      for (i in seq_along(target)) {
-        value <- valuesToWrite[[i]]
-        if (!is.null(cellReasons) && !is.na(cellReasons[i])) {
-          row <- target[i]
-          failures <<- union(failures, cellReasons[i])
-          # Native cell footnote references are zero-based indices.
-          index <- length(table$footnotes) + match(cellReasons[i], failures) - 1L
-          notes <- rows[[row]][[".footnotes"]][[column]]
-          rows[[row]][[".footnotes"]][[column]] <<- c(as.list(notes), list(index))
-          rows[[row]][[column]] <<- if (identical(field$type, "mixed")) list(type = "string", value = "NA") else "NA"
-          failed[row, column] <<- TRUE
-          next
-        }
-        if (is.na(value)) next
-        cellMethods[target[i], column] <<- .jaspPoolingMethod(jobs[[id]], values, i)
-        if (identical(field$type, "mixed")) {
-          layout <- source[[target[i]]][[column]]
-          if (!is.list(layout)) layout <- list(type = if (is.numeric(value)) "number" else "string")
-          value <- c(layout[names(layout) %in% c("type", "format")], list(value = value))
-        }
-        rows[[target[i]]][column] <<- list(value)
-        wrote <- TRUE
-      }
-    }
-    written[target, names(mapping)] <<- TRUE
-    wrote
-  }
-
-  # Write each statistic to its row and any related rows (such as residual df).
+  occupied <- matrix(FALSE, length(source), length(columns), dimnames = list(NULL, columns))
+  bindings <- list()
   for (id in names(jobs)) {
     job <- jobs[[id]]
-    values <- pooled[[id]]
     display <- displays[[id]]
-    mainRows <- select(job$declaration$where)
-    keys <- .jaspDisplayKeys(source[mainRows], job$declaration$keys)
-    if (nrow(values) != length(keys) || !identical(keys, job$keys))
+    mainRows <- select(job$declaration$where, id)
+    if (!identical(.jaspDisplayKeys(source[mainRows], job$declaration$keys), job$keys))
       stop("Could not bind the pooled rows for ", id, ".", call. = FALSE)
-    wrote <- writeCells(mainRows, display$cells, values, id)
-    rate <- attr(values, "thresholdColumn", exact = TRUE)
-    sourceName <- if (!is.null(rate)) job$declaration$inputs[["estimate"]]
-    if (!is.null(rate) && sourceName %in% columns) {
-      extra <- fields[[match(sourceName, columns)]]
-      extra$name <- tail(make.unique(c(columns, names(thresholdFields), paste0(sourceName, "_threshold"))), 1L)
-      bounds <- lapply(outputs[[id]], `[[`, "threshold")
-      title <- if (is.null(extra$title) || !nzchar(extra$title)) sourceName else extra$title
-      extra$title <- paste0(title, " (", .jaspThresholdLabel(bounds), ")")
-      extra$type <- "number"
-      extra$format <- "pc"
-      extra$combine <- NULL
-      extra[[".footnotes"]] <- NULL
-      thresholdFields[[extra$name]] <- list(after = sourceName, field = extra)
-      for (i in seq_along(mainRows)) {
-        value <- values[[rate]][i]
-        rows[[mainRows[i]]][[extra$name]] <- if (is.na(value)) "NA" else value
-      }
-      if (isTRUE(attr(values, "thresholdIncomplete")))
-        tableNotes <- union(tableNotes, gettext("Threshold percentages use only imputations with a defined diagnostic. NA indicates that none were defined."))
-    }
+    targets <- list(list(rows = mainRows, cells = display$cells))
 
     related <- display$related
     if (!is.null(related) && (!is.list(related) || !is.null(names(related))))
@@ -229,106 +132,260 @@
       by <- .jaspPoolingNames(binding$by, "related row keys", named = TRUE)
       if (!length(by) || !all(by %in% names(job$carry)))
         stop("Invalid related display row keys for ", id, ".", call. = FALSE)
-      candidates <- select(binding$where)
+      candidates <- select(binding$where, id)
       keys <- .jaspDisplayKeys(source[candidates], names(by))
       if (anyDuplicated(keys))
         stop("Ambiguous related display rows for ", id, ".", call. = FALSE)
-      pooledKeys <- vapply(seq_len(nrow(values)), function(i) {
-        .jaspPoolingKey(as.list(values[i, unname(by), drop = FALSE]))
+      carry <- job$carry[unname(by)]
+      pooledKeys <- vapply(seq_along(mainRows), function(i) {
+        .jaspPoolingKey(lapply(carry, `[[`, i))
       }, "")
-      wrote <- writeCells(candidates[match(pooledKeys, keys)], binding$cells, values, id) || wrote
+      targets[[length(targets) + 1L]] <- list(rows = candidates[match(pooledKeys, keys)], cells = binding$cells)
     }
-    if (wrote && !is.null(display$note))
-      tableNotes <- union(tableNotes, display$note)
 
-    # Report diagnostics for the quantities actually displayed in this table.
+    for (i in seq_along(targets)) {
+      target <- targets[[i]]$rows
+      cells <- .jaspPoolingNames(targets[[i]]$cells, "display cells", named = TRUE)
+      if (!all(cells %in% names(job$columns)) || any(names(cells) %in% allLabels))
+        stop("Invalid display cells for ", id, ".", call. = FALSE)
+      absent <- setdiff(names(cells), columns)
+      if (length(absent))
+        stop("Display columns for ", id, " are missing from the schema: ", paste(absent, collapse = ", "), ".", call. = FALSE)
+      if (anyNA(target) || anyDuplicated(target) || any(occupied[target, names(cells), drop = FALSE]))
+        stop("Could not uniquely bind pooled cells for ", id, ".", call. = FALSE)
+      occupied[target, names(cells)] <- TRUE
+      targets[[i]]$cells <- cells
+    }
+    bindings[[id]] <- list(targets = targets, labels = labels[[id]], note = display$note)
+  }
+  list(bindings = bindings, labels = allLabels)
+}
+
+.renderJaspPoolingTable <- function(sources, outputs, pooled, diagnostics = FALSE) {
+  table <- sources[[1L]]
+  jobs <- lapply(outputs, `[[`, 1L)
+  if (any(vapply(jobs, function(job) identical(job$rule, "combinedDesign"), FALSE)))
+    table$title <- gettext("Collinearity diagnostics of the combined design")
+  layout <- .jaspDisplayBindings(table, jobs)
+  table <- .jaspPoolingPlaceholders(table, sources, layout$labels)
+  cells <- .jaspRenderPooledCells(table, jobs, pooled, layout$bindings, sources[[1L]]$data)
+  threshold <- .jaspRenderThresholds(cells$table, outputs, pooled, layout$bindings)
+
+  table <- threshold$table
+  notes <- cells$notes
+  if (threshold$incomplete)
+    notes <- union(notes, gettext("Threshold percentages use only imputations with a defined diagnostic. NA in a threshold column indicates that none were defined."))
+  summaries <- .jaspSummarizeDisplay(sources[[1L]], jobs, pooled, layout$bindings, length(sources), diagnostics)
+  footnotes <- c(table$footnotes, lapply(notes, function(note) {
+    list(symbol = "<em>Note.</em>", text = .escapeJaspPoolingText(note))
+  }))
+  if (length(summaries$warnings)) {
+    message <- gettextf(paste0("The estimated Monte Carlo error exceeds 10%% of the pooled standard error for %1$s ",
+                               "(%2$d retained imputations). More imputations would improve Monte Carlo precision."),
+                        paste(summaries$warnings, collapse = ", "), length(sources))
+    footnotes[[length(footnotes) + 1L]] <- list(
+      symbol = "<em>Warning:</em>", text = .escapeJaspPoolingText(message, preserveEntities = TRUE))
+  }
+  if (length(footnotes))
+    table$footnotes <- footnotes
+  list(table = table, methods = cells$methods,
+       diagnostics = if (length(summaries$rows)) .jaspDiagnosticsTable(table$title, summaries$rows))
+}
+
+.jaspPoolingPlaceholders <- function(table, sources, labels) {
+  fields <- table$schema$fields
+  columns <- vapply(fields, `[[`, "", "name")
+  rowFormat <- c(".isNewGroup", ".isNewSubGroup", ".rowLevel", ".footnotes")
+  if (any(vapply(table$data, function(row) identical(row$.miPerFitFootnotes, "true"), FALSE)))
+    table <- .clearJaspFootnotes(table)
+  blank <- stats::setNames(lapply(fields[!columns %in% labels], function(field) {
+    # JASP expects a typed value object in a mixed column, including blanks.
+    if (identical(field$type, "mixed")) list(type = "string", value = "") else NULL
+  }), columns[!columns %in% labels])
+  rows <- lapply(table$data, function(row) c(row[names(row) %in% c(labels, rowFormat)], blank))
+
+  # A dash marks an unpooled number. Cells that were empty in every fit stay blank.
+  available <- Reduce(`|`, lapply(sources, function(run) .jaspNumericCellPresence(run$data, fields, columns)))
+  available[, columns %in% labels] <- FALSE
+  dashCells <- which(available, arr.ind = TRUE)
+  for (i in seq_len(nrow(dashCells))) {
+    row <- dashCells[i, "row"]
+    column <- dashCells[i, "col"]
+    dash <- "\u2014"
+    value <- if (identical(fields[[column]]$type, "mixed")) list(type = "string", value = dash) else dash
+    rows[[row]][columns[column]] <- list(value)
+  }
+  table$data <- rows
+  table
+}
+
+.clearJaspFootnotes <- function(table) {
+  table$footnotes <- list()
+  table$schema$fields <- lapply(table$schema$fields, function(field) {
+    field[[".footnotes"]] <- NULL
+    field
+  })
+  table$data <- lapply(table$data, function(row) {
+    row[[".footnotes"]] <- NULL
+    row
+  })
+  table
+}
+
+.jaspRenderPooledCells <- function(table, jobs, pooled, bindings, source) {
+  rows <- table$data
+  fields <- table$schema$fields
+  columns <- vapply(fields, `[[`, "", "name")
+  footnotes <- as.list(table$footnotes)
+  failures <- notes <- methods <- character()
+  for (id in names(jobs)) {
+    values <- pooled[[id]]
+    binding <- bindings[[id]]
+    if (nrow(values) != length(binding$targets[[1L]]$rows))
+      stop("Could not bind the pooled rows for ", id, ".", call. = FALSE)
+    failure <- attr(values, "poolingFailure", exact = TRUE)
+    rowMethods <- rep("", nrow(values))
+    for (target in binding$targets) {
+      for (column in names(target$cells)) {
+        statistic <- target$cells[[column]]
+        result <- values[[statistic]]
+        reasons <- if (is.matrix(failure)) failure[, statistic] else failure
+        position <- match(column, columns)
+        field <- fields[[position]]
+        if (identical(field$type, "integer") && is.numeric(result) && any(result != trunc(result), na.rm = TRUE)) {
+          field$type <- "number"
+          if (!is.null(field$format))
+            field$format <- sub("(^|;)dp:0(;|$)", "\\1dp:3\\2", field$format)
+          fields[[position]] <- field
+        }
+        mixed <- identical(field$type, "mixed")
+        writable <- !is.na(result)
+        if (!is.null(reasons))
+          writable <- writable | !is.na(reasons)
+        for (i in which(writable)) {
+          row <- target$rows[i]
+          reason <- if (!is.null(reasons)) reasons[i]
+          if (!is.null(reason) && !is.na(reason)) {
+            index <- match(reason, failures)
+            if (is.na(index)) {
+              failures <- c(failures, reason)
+              index <- length(footnotes) + 1L
+              footnotes[[index]] <- list(symbol = index - 1L, text = .escapeJaspPoolingText(reason))
+            } else {
+              index <- length(table$footnotes) + index
+            }
+            marker <- index - 1L # Native references to the table's notes are zero-based.
+            value <- if (mixed) list(type = "string", value = "NA") else "NA"
+          } else {
+            if (!nzchar(rowMethods[i]))
+              rowMethods[i] <- .jaspPoolingMethod(jobs[[id]], values, i)
+            marker <- .jaspPoolingLegend[[rowMethods[i]]]$symbol
+            value <- .jaspNativeInfinity(result[[i]])
+            if (mixed) {
+              cell <- source[[row]][[column]]
+              if (!is.list(cell)) cell <- list(type = if (is.numeric(value)) "number" else "string")
+              value <- c(cell[names(cell) %in% c("type", "format")], list(value = value))
+            }
+          }
+          rows[[row]][column] <- list(value)
+          existing <- rows[[row]][[".footnotes"]][[column]]
+          rows[[row]][[".footnotes"]][[column]] <- c(as.list(existing), list(marker))
+        }
+      }
+    }
+    if (any(nzchar(rowMethods)) && !is.null(binding$note))
+      notes <- union(notes, binding$note)
+    methods <- union(methods, rowMethods[nzchar(rowMethods)])
+  }
+  table$schema$fields <- fields
+  table$data <- rows
+  if (length(footnotes))
+    table$footnotes <- footnotes
+  list(table = table, methods = methods, notes = notes)
+}
+
+.jaspRenderThresholds <- function(table, outputs, pooled, bindings) {
+  fields <- table$schema$fields
+  rows <- table$data
+  incomplete <- FALSE
+  for (id in names(outputs)) {
+    values <- pooled[[id]]
+    rate <- attr(values, "thresholdColumn", exact = TRUE)
+    if (is.null(rate)) next
+    column <- outputs[[id]][[1L]]$declaration$inputs[["estimate"]]
+    columns <- vapply(fields, `[[`, "", "name")
+    position <- match(column, columns)
+    if (is.na(position)) next
+    extra <- fields[[position]]
+    extra$name <- tail(make.unique(c(columns, paste0(column, "_threshold"))), 1L)
+    title <- if (is.null(extra$title) || !nzchar(extra$title)) column else extra$title
+    label <- .jaspThresholdLabel(lapply(outputs[[id]], `[[`, "threshold"))
+    extra$title <- paste0(title, " (", label, ")")
+    extra$type <- "number"
+    extra$format <- "pc"
+    extra$combine <- NULL
+    extra[[".footnotes"]] <- NULL
+    fields <- append(fields, list(extra), after = position)
+    target <- bindings[[id]]$targets[[1L]]$rows
+    for (i in seq_along(target)) {
+      value <- values[[rate]][i]
+      rows[[target[i]]][[extra$name]] <- if (is.na(value)) "NA" else value
+    }
+    incomplete <- incomplete || isTRUE(attr(values, "thresholdIncomplete", exact = TRUE))
+  }
+  table$schema$fields <- fields
+  table$data <- rows
+  list(table = table, incomplete = incomplete)
+}
+
+.jaspSummarizeDisplay <- function(table, jobs, pooled, bindings, m, diagnostics) {
+  rows <- list()
+  warnings <- character()
+  fields <- table$schema$fields
+  columns <- vapply(fields, `[[`, "", "name")
+  for (id in names(jobs)) {
+    job <- jobs[[id]]
     scalar <- job$rule %in% c("rubinScalar", "sampleMean")
-    if (!wrote || (!diagnostics && !scalar)) next
-    cells <- .jaspPoolingNames(display$cells, "display cells", named = TRUE)
-    visible <- cells[names(cells) %in% columns]
-    if (!length(visible)) next
-    titles <- vapply(fields[match(names(visible), columns)], function(f)
-      if (is.null(f$title) || !nzchar(f$title)) f$name else f$title, "")
-    quantity <- switch(job$rule, sampleMean =, rubinScalar = titles[1L],
-                       jointZero =, likelihoodD2 = if ("F" %in% job$columns[visible]) titles[match("F", job$columns[visible])] else id,
-                       paste(titles, collapse = " / "))
+    if (!diagnostics && !scalar) next
+    binding <- bindings[[id]]
+    main <- binding$targets[[1L]]
+    if (!length(main$cells)) next
+    values <- pooled[[id]]
     details <- attr(values, "diagnostics", exact = TRUE)
-    for (i in seq_along(mainRows)) {
-      if (all(is.na(values[i, unname(visible), drop = FALSE]))) next
-      rowLabels <- unlist(source[[mainRows[i]]][unlist(display$labels)], use.names = FALSE)
-      label <- paste(rowLabels[nzchar(rowLabels)], collapse = " / ")
-      if ("termId" %in% names(values) && "name" %in% names(values) && !nzchar(values$name[i]))
-        label <- paste(label, values$termId[i], sep = " / ")
+    titles <- vapply(fields[match(names(main$cells), columns)], function(field) {
+      if (is.null(field$title) || !nzchar(field$title)) .escapeJaspPoolingText(field$name) else field$title
+    }, "")
+    statistics <- job$columns[main$cells]
+    quantity <- switch(job$rule,
+      sampleMean =, rubinScalar = if ("estimate" %in% statistics) titles[match("estimate", statistics)] else titles[1L],
+      jointZero =, likelihoodD2 = if ("F" %in% statistics) titles[match("F", statistics)] else .escapeJaspPoolingText(id),
+      paste(titles, collapse = " / ")
+    )
+    for (i in seq_along(main$rows)) {
+      if (all(is.na(values[i, unname(main$cells), drop = FALSE]))) next
+      labels <- lapply(table$data[[main$rows[i]]][binding$labels], function(value) {
+        if (is.list(value)) value$value else value
+      })
+      labels <- unlist(labels, use.names = FALSE)
+      if (all(c("termId", "name") %in% names(values)) && !nzchar(values$name[i]))
+        labels <- c(labels, values$termId[i])
+      label <- paste(labels[nzchar(labels)], collapse = " / ")
+      if (!nzchar(label)) label <- id
       d <- details[[i]]
-      if (scalar && !is.null(d) && d$mcseRatio > 0.10)
-        precisionWarnings <- c(precisionWarnings, sprintf("%s (%.1f%%)", label, 100 * d$mcseRatio))
+      if (scalar && isTRUE(d$mcseRatio > 0.10))
+        warnings <- c(warnings, sprintf("%s (%.1f%%)", label, 100 * d$mcseRatio))
       if (diagnostics) {
         method <- .jaspPoolingMethod(job, values, i)
         method <- switch(method, meanPoint = "Arithmetic mean", rmsPoint = "Root mean square",
                          commonValue = "Common value", fisherZ = "Fisher z", combinedDesign = "Combined design",
                          coefficientCovariance = "Total covariance", method)
-        diagnosticRows[[length(diagnosticRows) + 1L]] <- c(
-          list(label = label, quantity = quantity, method = method, m = length(sources)), d)
+        rows[[length(rows) + 1L]] <- c(
+          list(label = .escapeJaspPoolingText(label, preserveEntities = TRUE), quantity = quantity, method = method, m = m),
+          lapply(d, .jaspNativeInfinity))
       }
     }
   }
-
-  # Format pooled numbers and distinguish unavailable values from structural blanks.
-  for (i in which(fractional)) {
-    if (identical(fields[[i]]$type, "integer")) {
-      fields[[i]]$type <- "number"
-      if (!is.null(fields[[i]]$format))
-        fields[[i]]$format <- sub("(^|;)dp:0(;|$)", "\\1dp:3\\2", fields[[i]]$format)
-    }
-  }
-
-  missing <- available & !nzchar(cellMethods) & !failed
-  missing[, columns %in% labels] <- FALSE
-  dashCells <- which(missing, arr.ind = TRUE)
-  for (i in seq_len(nrow(dashCells))) {
-    row <- dashCells[i, "row"]
-    col <- dashCells[i, "col"]
-    dash <- "\u2014"
-    value <- if (identical(fields[[col]]$type, "mixed")) list(type = "string", value = dash) else dash
-    rows[[row]][columns[col]] <- list(value)
-  }
-
-  # Attach the method markers and table-specific notes.
-  methods <- intersect(names(.jaspPoolingLegend), as.vector(cellMethods))
-  footnotes <- as.list(table[["footnotes"]])
-  for (reason in failures)
-    footnotes[[length(footnotes) + 1L]] <- list(symbol = length(footnotes), text = .escapeJaspPoolingText(reason))
-  for (method in methods) {
-    # JASP accepts a literal cell marker alongside indices into the table's own notes.
-    symbol <- .jaspPoolingLegend[[method]]$symbol
-    cells <- which(cellMethods == method, arr.ind = TRUE)
-    for (i in seq_len(nrow(cells))) {
-      row <- cells[i, "row"]
-      col <- columns[cells[i, "col"]]
-      notes <- rows[[row]][[".footnotes"]]
-      notes[[col]] <- c(as.list(notes[[col]]), list(symbol))
-      rows[[row]][[".footnotes"]] <- notes
-    }
-  }
-  footnotes <- c(footnotes, lapply(tableNotes, function(note) {
-    list(symbol = "<em>Note.</em>", text = .escapeJaspPoolingText(note))
-  }))
-  if (length(precisionWarnings)) {
-    message <- paste0("The estimated Monte Carlo error exceeds 10% of the pooled standard error for ",
-                      paste(precisionWarnings, collapse = ", "), " (", length(sources),
-                      " retained imputations). More imputations would improve Monte Carlo precision.")
-    footnotes[[length(footnotes) + 1L]] <- list(symbol = "<em>Warning:</em>", text = .escapeJaspPoolingText(message))
-  }
-  for (extra in thresholdFields) {
-    position <- match(extra$after, vapply(fields, `[[`, "", "name"))
-    fields <- append(fields, list(extra$field), after = position)
-  }
-  table[["schema"]][["fields"]] <- fields
-  table[["data"]] <- rows
-  if (length(footnotes))
-    table[["footnotes"]] <- footnotes
-  list(table = table, methods = methods,
-       diagnostics = if (length(diagnosticRows)) .jaspDiagnosticsTable(table$title, diagnosticRows))
+  list(rows = rows, warnings = warnings)
 }
 
 .jaspThresholdLabel <- function(bounds) {
@@ -386,7 +443,6 @@
   combinedDesign = list(symbol = "&thinsp;<sup>G</sup>", label = "Decomposition of the average normalized design cross-product"),
   D1 = list(symbol = "\u2020", label = "D1 pooled Wald test"),
   D2 = list(symbol = "\u2021", label = "D2 pooled likelihood-ratio statistics"),
-  D3 = list(symbol = "\u00a7", label = "D3 pooled likelihood-ratio test"),
   Rubin = list(symbol = "&thinsp;<sup>R</sup>",
                label = "Rubin's rules with Barnard-Rubin degrees of freedom (one-df F tests, when present, use the squared pooled t)"),
   fisherZ = list(symbol = "&thinsp;<sup>z</sup>", label = "Fisher z pooling"),
@@ -402,6 +458,8 @@
   methodColumn <- names(job$columns)[job$columns == "method"]
   method <- if (length(methodColumn)) values[[methodColumn[1L]]][row] else switch(job$rule,
     jointZero = if (length(job$rows[[row]]$termIds) == 1L) "Rubin" else "D1",
+    likelihoodD2 = "D2",
+    correlationPoint = if (identical(job$rows[[row]]$scale, "magnitude")) "rmsPoint" else "fisherZ",
     sampleMean =, rubinScalar = "Rubin",
     fisherR2 = "fisherZ",
     adjustedFisherR2 = "fisherZ",
@@ -412,34 +470,42 @@
   method
 }
 
-.escapeJaspPoolingText <- function(text) {
-  text <- gsub("&", "&amp;", text, fixed = TRUE)
+.escapeJaspPoolingText <- function(text, preserveEntities = FALSE) {
+  # Native labels have already been escaped by jaspBase.
+  if (preserveEntities)
+    text <- gsub("&(?!amp;|lt;|gt;|quot;|apos;|#39;)", "&amp;", text, perl = TRUE)
+  else
+    text <- gsub("&", "&amp;", text, fixed = TRUE)
   text <- gsub("<", "&lt;", text, fixed = TRUE)
   gsub(">", "&gt;", text, fixed = TRUE)
 }
 
+.jaspNativeInfinity <- function(value) {
+  # Match jaspBase's JSON representation and keep the numerical output untouched.
+  if (is.numeric(value) && is.infinite(value))
+    return(if (value < 0) "-\u221e" else "\u221e")
+  value
+}
+
 .jaspPoolingIntro <- function(id, audit, on_failure, methods) {
-  legendItems <- function(methods, suffix = "") {
-    paste0(vapply(.jaspPoolingLegend[methods], function(method) {
-      paste0("<li>", method$symbol, " ", method$label, suffix, "</li>")
-    }, ""), collapse = "")
-  }
-  applied <- legendItems(intersect(names(.jaspPoolingLegend), methods))
-  unused <- setdiff(c("D1", "D2", "D3"), methods)
+  markers <- .jaspPoolingLegend[intersect(names(.jaspPoolingLegend), methods)]
+  applied <- vapply(markers, function(method) {
+    paste0("<li>", method$symbol, " ", method$label, "</li>")
+  }, "")
   count <- sum(audit$retained)
   if (on_failure == "drop") count <- paste(count, "of", nrow(audit))
   excluded <- audit[!audit$retained, , drop = FALSE]
   details <- if (nrow(excluded)) paste0(
     "<p>Excluded imputations</p><ul>",
-    paste0("<li>", excluded$imputation, ": ", .escapeJaspPoolingText(excluded$reason), "</li>", collapse = ""),
+    paste0("<li>Imputation ", excluded$imputation, ": ", .escapeJaspPoolingText(excluded$reason), "</li>", collapse = ""),
     "</ul>"
   )
   text <- paste0(
     "<p>Pooled results based on ", count, " imputations.</p>", details,
-    "<p>The following pooling rules were applied</p><ul>", applied, "</ul>",
-    if (length(unused)) paste0("<p>Unused joint-test markers</p><ul>", legendItems(unused, " (unused)"), "</ul>"),
+    if (length(applied)) paste0("<p>Pooling rules</p><ul>", paste0(applied, collapse = ""), "</ul>"),
     "<p>An em dash marks a numerical result without a pooled value.</p>"
   )
+  # The native htmlNode view uses this title to suppress its toolbar.
   list(name = id, title = "hide me", rawtext = text, text = text, class = "", maxWidth = "15cm", elementType = "")
 }
 

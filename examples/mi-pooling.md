@@ -19,10 +19,10 @@ jaspTools::view(pooledAnalysis)    # Pooled values in the same native tables
 
 Run `source("examples/check-mi-pooling.R")` for the numerical comparisons and discovery checks. `examples/check-mi-display.R` independently renders the original regression module and the revised module in Chromium to compare their single-analysis tables.
 
-## Implementation plan and scope
+## Running and interpreting the examples
 
 1. Impute once with mice. Run the fixed regression on each completed dataset using the module's syntax wrapper and the jaspSyntax form parser.
-2. With `miPooling = TRUE`, the existing Coefficients, ANOVA and Model Summary tables carry hidden fields. Their recipes bind the ordinary cells, such as the unstandardized coefficient and SE, and supply extra inputs such as complete-data df and the covariance of the tested coefficients. The single-analysis viewer continues to display the original tables.
+2. With `miPooling = TRUE`, the module registers each fitted model once and tags statistics in the existing table declarations. The mock obtains complete-data df and coefficient covariances from the fits.
 3. `poolJaspAnalysis()` puts each pooled value in its original row and column. The report opens with the number of imputations and a key to the methods actually used. Symbols on the corresponding cells refer back to this key. Table footnotes explain details specific to that table. The joint-test symbols are † for D1, ‡ for D2, and § for D3. This regression prototype uses D1 for multi-parameter tests and scalar Rubin pooling for one-parameter tests. An em dash marks a value available in an individual analysis that has no pooled value, such as R² change. Structurally empty cells, such as the standardized intercept, stay empty. `poolJaspResults()` returns the numerical data frames.
 4. Compare with `mice::pool()`, `mice::pool.r.squared()`, and `mice::D1()` on the same completed data. A one-df test uses the squared pooled coefficient t and its Barnard-Rubin df. A multi-df test uses finite-df D1. The prototype supports fixed models with ordinary coefficient estimates.
 
@@ -35,20 +35,38 @@ The Standardized column averages each coefficient after JASP standardizes it wit
 Supply one result per imputation of the same observations, with consistent factor coding, model specification, and any fixed WLS weights. To pool again later, save `jaspResults` with `saveRDS()` and pass the result of `readRDS()` to `poolJaspResults()`.
 The finite-df D1 calculation follows the tested versions of mice and mitml. With very few imputations its denominator df can be degenerate. For example, with three imputations and a two-parameter hypothesis the routine can return df of 4 or an undefined result, depending on the data. The pooler preserves finite positive results for parity with mice and reports an error for an undefined F or denominator df.
 
-## Declaring a poolable table
+## What a regression maintainer changes
 
-The means example applies the same functions to an ordinary JASP table named `descriptives`. Its recipe binds `average`, `samplingSE`, and hidden `.miCompleteDf` to the three inputs of the `rubinScalar` rule. Its display mapping writes the pooled mean and SE back to the original two numeric columns.
+See the three table constructors in [regressionlinear.R](../R/regressionlinear.R). Register the fitted blocks in their analysis order on the common container. Each table receives that container as its parent. The model label already written to each row connects it to its registered ID.
 
-Use `.jaspPoolingDescriptor()` to serialize the recipes and attach the string once to an existing data row under `.miPooling`. The generic reader discovers this field anywhere in the result tree. JASP serializes dot-prefixed row fields but excludes them from its visible schema. When a table uses `showSpecifiedColumnsOnly`, register the hidden fields with `addColumnInfo()` as well. This preserves the metadata in the native JSON without creating a result table or adding a displayed column.
+```r
+modelContainer <- registerMiModel(modelContainer, id = "model0", label = block$title,
+                                  fit = block$fit, weights = options$weights)
+coeffTable <- createJaspTable(gettext("Coefficients"), parent = modelContainer)
+coeffTable$addColumnInfo(name = "unstandCoeff", title = gettext("Unstandardized"),
+                         type = "number", mi = mi("coef"))
+coeffTable$addColumnInfo(name = "SE", title = gettext("Standard Error"),
+                         type = "number", mi = mi("se"))
+```
 
-| Recipe field | Meaning |
+Declare `mi("model")` and `mi("term")` on the identifying columns. The primary coefficient, SE, t, p and confidence-limit columns form one family by default. The Standardized column declares its own family and its point-mean rule. The confidence level comes from the existing CI option. Where a label is translated or abbreviated, pass the existing machine key as `miKey` on the ordinary row insertion. For example, a coefficient row uses its name from the fit, and the ANOVA row uses `rowType`. Summary rows already have a unique model ID.
+
+| Declaration on the F column | Reference |
 |---|---|
-| `id`, `rule` | Name of the returned data frame and statistical rule to apply. |
-| `keys` | Columns that identify the same row across imputations. |
-| `identity` | Additional columns that must agree, such as units, the model specification or contrast coding. |
-| `inputs` | Map from the rule's operands to actual source columns. |
-| `carry`, `columns` | Map output names to source values that agree across imputations and to computed statistics, respectively. |
-| `where`, `expectedKeys` | Optional row filter and ordered inventory of expected keys. Regression uses the inventory to detect rows lost from every imputation. |
-| `display` | Labels to retain and a mapping from native table cells to pooled statistics. A related-row mapping can place a result on another row, such as the ANOVA Residual row. |
+| `mi("F", test = "overall")` | Test all non-intercept coefficients against zero. |
+| `mi("F", ref = "previous")` | Compare successive displayed model blocks in registration order. For the first block, the linear-model adapter tests its slopes against the usual null. An intercept-only first block has no test. |
+| `mi("F", ref = "first")` | Compare each later block with the first displayed block. The first block has no test. |
+| `mi("F", ref = miModel("base"))` | Compare with a registered model ID. Register an undisplayed baseline with `registerMiModel(..., id = "base", fit = baselineFit, referenceOnly = TRUE)`. |
 
-`rubinScalar` accepts an estimate, its within-imputation SE, and complete-data df. `jointZero` accepts term IDs, an estimate vector, the matching within-imputation covariance matrix, and complete-data df. Regression supplies the tested subset for each joint hypothesis. Both rules require the same estimand and complete-data df in every imputation. The point-estimate rules include `meanPoint` for arithmetic means, `rmsPoint` for root mean squares, `fisherR2` for ordinary R and R², and `adjustedFisherR2` for adjusted R². `commonValue` carries a numeric value only after checking equality across imputations. Other analyses can reuse these rules when their assumptions apply. The numerical reader still accepts earlier version 1 and 2 results. Rendering a pooled native report requires the version 3 display mapping.
+The adapter verifies nesting and aligns coefficients by name. It uses the same comparison when writing F, df and p, including when only the df and p columns are visible. The ANOVA layout binds numerator df to the Regression row and denominator df to the Residual row. Numeric pooling still works when a display option hides a column.
+
+## Porting the mock to jaspBase
+
+[R/jaspBasePoolingMock.R](../R/jaspBasePoolingMock.R) holds the proposed jaspBase API, its ordinary-lm adapter and the compatibility code for the demo's version 3 result format. The regression module owns its eligibility checks, column declarations, row keys and model registrations. The mock targets the three regression layouts shown above. The sample-means example illustrates the existing lower-level wire format.
+
+1. Move the column declaration helper and model registration API to jaspBase. Put the model registry on the results container and scope its lifetime to the analysis evaluation. Preserve model registration order and separate reference-only models from displayed blocks.
+2. Extend the existing jaspTable R wrapper with the optional column annotation and stable row key. The mock uses an R6 subclass to accept these arguments. Existing calls without annotations still use the ordinary table defaults. The optional `visible` flag keeps the F Change definition available to the pooler when that column is hidden.
+3. Store annotations, stable keys and the required fit summaries directly in native table metadata. Carry them through both result JSON and the native save/restore paths. The mock adapts them to the existing reader by writing hidden columns and one descriptor per table. Full fit objects and design matrices are used only during construction.
+4. Update the reader in [poolJaspResults.R](../inst/examples/poolJaspResults.R) and the report writer in [renderPooledJasp.R](../inst/examples/renderPooledJasp.R) to consume the native metadata. Keep the existing format readers for saved demo results. Remove the local constructor and subclass once jaspBase supplies the API.
+
+Run `examples/check-mi-pooling.R` to compare the pooled results with mice and check serialization, missing rows and report placement. Run `examples/check-mi-display.R <output-directory> <Chromium-executable>` from the module root to compare ordinary result tables and their rendered HTML with the pre-demo module.

@@ -31,6 +31,7 @@ Imports:
   mdscore,
   ppcor,
   purrr,
+  R6,
   Rcpp,
   statmod,
   VGAM

@@ -313,4 +313,40 @@ tinyUnits <- lapply(meanRuns, function(run) {
 })
 expect_equal(poolTables(tinyUnits)$pooledMeans$df, means$pooled$df, tolerance = 1e-10)
 
+# Use custom column names and a different display order from model registration.
+# A first-model comparison skips itself. An external reference has no row.
+comparisonRun <- function(dat, reference, onlyFirst = FALSE) {
+  native <- jaspBase:::create_cpp_jaspResults("Model comparisons", NULL)
+  parent <- jaspBase:::jaspResultsR$new(native)
+  register <- jaspRegression:::registerMiModel
+  parent <- register(parent, "baseline", lm(chl ~ 1, dat), referenceOnly = TRUE)
+  showNull <- identical(reference, "first") && !onlyFirst
+  if (showNull) parent <- register(parent, "null", lm(chl ~ 1, dat))
+  parent <- register(parent, "bmi", lm(chl ~ bmi, dat))
+  if (!onlyFirst) parent <- register(parent, "full", lm(chl ~ bmi + age, dat))
+  table <- jaspRegression:::createJaspTable("Change", parent = parent)
+  mi <- jaspRegression:::mi
+  table$addColumnInfo(name = "block", type = "string", mi = mi("model"))
+  table$addColumnInfo(name = "change", type = "number", mi = mi("F", ref = reference))
+  if (!onlyFirst) table$addRows(list(block = "full", change = 1))
+  table$addRows(list(block = "bmi", change = if (onlyFirst) NA_real_ else 1))
+  if (showNull) table$addRows(list(block = "null", change = NA_real_))
+  parent[["comparisons"]] <- table
+  native$complete()
+  native$getResults()
+}
+completed <- mice::complete(cholesterol$imp, "all")
+firstRuns <- lapply(completed, comparisonRun, reference = "first")
+first <- poolTables(firstRuns)$blockChange
+expect_identical(first$referenceModelId, rep("null", 2L))
+checkTest(subset(first, modelId == "bmi"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
+checkTest(subset(first, modelId == "full"), mice::D1(cholesterol$full)$result[1, 1:4], "D1")
+external <- poolTables(lapply(completed, comparisonRun, reference = jaspRegression:::miModel("baseline")))$blockChange
+expect_true(all(external$referenceModelId == "baseline"))
+checkTest(subset(external, modelId == "bmi"), scalarTest(cholesterol$reduced, "bmi"), "Rubin")
+checkTest(subset(external, modelId == "full"), mice::D1(cholesterol$full)$result[1, 1:4], "D1")
+empty <- lapply(completed[1:2], comparisonRun, reference = "first", onlyFirst = TRUE)
+expect_equal(nrow(poolTables(empty)$blockChange), 0L)
+expect_error(comparisonRun(completed[[1L]], jaspRegression:::miModel("unknown")), "Unregistered")
+
 cat("All three examples and all table-pooling checks passed.\n")

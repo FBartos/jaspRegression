@@ -32,21 +32,21 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   modelContainer  <- .linregGetModelContainer(jaspResults, position = 1)
   model           <- .linregCalcModel(modelContainer, dataset, options, ready)
 
-  fillSummary      <- is.null(modelContainer[["summaryTable"]])
-  fillAnova        <- options$modelFit && is.null(modelContainer[["anovaTable"]])
-  fillCoefficients <- options$coefficientEstimate && is.null(modelContainer[["coeffTable"]])
-  pooling <- if (ready && isTRUE(options$miPooling) && (fillSummary || fillAnova || fillCoefficients))
-    .linregPoolingData(model, options)
+  if (ready && isTRUE(options$miPooling)) {
+    for (block in model)
+      modelContainer <- registerMiModel(modelContainer, id = paste0("model", block$number - 1L),
+                                        label = block$title, fit = block$fit, weights = options$weights)
+  }
 
   # these output elements show statistics of all the lm fits
-  if (fillSummary)
-    .linregCreateSummaryTable(modelContainer, model, options, position = 1, pooling = pooling$blockChange)
+  if (is.null(modelContainer[["summaryTable"]]))
+    .linregCreateSummaryTable(modelContainer, model, options, position = 1)
 
-  if (fillAnova)
-    .linregCreateAnovaTable(modelContainer, model, options, position = 2, pooling = pooling$overall)
+  if (options$modelFit && is.null(modelContainer[["anovaTable"]]))
+    .linregCreateAnovaTable(modelContainer, model, options, position = 2)
 
-  if (fillCoefficients)
-    .linregCreateCoefficientsTable(modelContainer, model, dataset, options, position = 3, pooling = pooling$coefficient)
+  if (options$coefficientEstimate && is.null(modelContainer[["coeffTable"]]))
+    .linregCreateCoefficientsTable(modelContainer, model, dataset, options, position = 3)
 
   if (options$coefficientBootstrap && is.null(modelContainer[["bootstrapCoeffTable"]]))
     .linregCreateBootstrapCoefficientsTable(modelContainer, model, dataset, options, position = 4)
@@ -232,35 +232,44 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   return(jaspResults[["modelContainer"]])
 }
 
-.linregCreateSummaryTable <- function(modelContainer, model, options, position, pooling = NULL) {
+.linregCheckPoolingOptions <- function(options, nCases, nComplete) {
+  if (!identical(options$method, "enter") || isTRUE(options$coefficientBootstrap) ||
+      isTRUE(options$optimizationSolutionTable) || isTRUE(options$optimizationPlot))
+    .quitAnalysis(gettext("Multiple-imputation pooling requires the Enter method and ordinary coefficient estimates. Turn off bootstrapping and the response optimizer."))
+
+  if (!identical(nCases, nComplete))
+    .quitAnalysis(gettext("Multiple-imputation pooling requires complete data for the assigned variables."))
+}
+
+.linregCreateSummaryTable <- function(modelContainer, model, options, position) {
   if(options[['dependent']] == "")
-    summaryTable <- createJaspTable(gettext("Model Summary"))
+    summaryTable <- createJaspTable(gettext("Model Summary"), parent = modelContainer)
   else
-    summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]))
+    summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]), parent = modelContainer)
 
   summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC", "miPooling"))
   summaryTable$position <- position
   summaryTable$showSpecifiedColumnsOnly <- TRUE
 
-  summaryTable$addColumnInfo(name = "model",  title = gettext("Model"),                    type = "string")
-  summaryTable$addColumnInfo(name = "R",      title = gettext("R"),                        type = "number", format = "dp:3")
-  summaryTable$addColumnInfo(name = "R2",     title = gettextf("R%s", "\u00B2"),           type = "number", format = "dp:3")
-  summaryTable$addColumnInfo(name = "adjR2",  title = gettextf("Adjusted R%s", "\u00B2"),  type = "number", format = "dp:3")
-  summaryTable$addColumnInfo(name = "RMSE",   title = gettext("RMSE"),                     type = "number")
+  summaryTable$addColumnInfo(name = "model",  title = gettext("Model"),                    type = "string", mi = mi("model"))
+  summaryTable$addColumnInfo(name = "R",      title = gettext("R"),                        type = "number", format = "dp:3", mi = mi("R"))
+  summaryTable$addColumnInfo(name = "R2",     title = gettextf("R%s", "\u00B2"),           type = "number", format = "dp:3", mi = mi("R2"))
+  summaryTable$addColumnInfo(name = "adjR2",  title = gettextf("Adjusted R%s", "\u00B2"),  type = "number", format = "dp:3", mi = mi("adjustedR2"))
+  summaryTable$addColumnInfo(name = "RMSE",   title = gettext("RMSE"),                     type = "number", mi = mi("rmse"))
 
   if (options$modelAICBIC) {
     summaryTable$addColumnInfo(name = "AIC",      title = gettext("AIC"),                  type = "number", format = "dp:3")
     summaryTable$addColumnInfo(name = "BIC",      title = gettext("BIC"),                  type = "number", format = "dp:3")
   }
 
+  if (options$rSquaredChange)
+    summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3")
+  summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
+                             mi = mi("F", ref = "previous"), visible = options$fChange)
   if (options$rSquaredChange || options$fChange) {
-    if (options$rSquaredChange)
-        summaryTable$addColumnInfo(name = "R2c",  title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3")
-    if (options$fChange)
-        summaryTable$addColumnInfo(name = "Fc",   title = gettext("F Change"),              type = "number")
-    summaryTable$addColumnInfo(name = "df1",  title = gettext("df1"),                   type = "integer")
-    summaryTable$addColumnInfo(name = "df2",  title = gettext("df2"),                   type = "integer")
-    summaryTable$addColumnInfo(name = "p",    title = gettext("p"),                     type = "pvalue")
+    summaryTable$addColumnInfo(name = "df1",  title = gettext("df1"),                   type = "integer", mi = mi("df1"))
+    summaryTable$addColumnInfo(name = "df2",  title = gettext("df2"),                   type = "integer", mi = mi("df2"))
+    summaryTable$addColumnInfo(name = "p",    title = gettext("p"),                     type = "pvalue", mi = mi("p"))
   }
 
   if (options$residualDurbinWatson) {
@@ -281,23 +290,20 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (!is.null(model)) {
     if (length(model) == 1 && length(model[[1]]$predictors) == 0 && !options$interceptTerm)
       summaryTable$addFootnote(gettext("No covariate could be entered in the model"))
-    else {
-      if (!is.null(pooling))
-        .linregAddPoolingColumns(summaryTable, c(".miRole", ".miHypothesisId", ".miReferenceModelId", ".miTermIds", ".miEstimates", ".miCovariance"))
-      .linregFillSummaryTable(summaryTable, model, pooling)
-    }
+    else
+      .linregFillSummaryTable(summaryTable, model)
   }
 
   modelContainer[["summaryTable"]] <- summaryTable
 }
 
-.linregFillSummaryTable <- function(summaryTable, model, pooling = NULL) {
+.linregFillSummaryTable <- function(summaryTable, model) {
   for (i in seq_along(model)) {
     lmSummary     <- model[[i]][["summary"]]
     rSquareChange <- model[[i]][["rSquareChange"]]
     durbinWatson  <- model[[i]][["durbinWatson"]]
 
-    summaryTable$addRows(c(list(
+    summaryTable$addRows(list(
       model = model[[i]]$title,
       R     = as.numeric(sqrt(lmSummary$r.squared)),
       R2    = as.numeric(lmSummary$r.squared),
@@ -313,23 +319,23 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
       DW_ac = durbinWatson$r,
       DW    = durbinWatson$dw,
       DW_p  = durbinWatson$p
-    ), pooling[[i]]))
+    ))
   }
 }
 
-.linregCreateAnovaTable <- function(modelContainer, model, options, position, pooling = NULL) {
-  anovaTable <- createJaspTable(gettext("ANOVA"))
+.linregCreateAnovaTable <- function(modelContainer, model, options, position) {
+  anovaTable <- createJaspTable(gettext("ANOVA"), parent = modelContainer)
   anovaTable$dependOn(c("modelFit", "vovkSellke", "miPooling"))
   anovaTable$position <- position
   anovaTable$showSpecifiedColumnsOnly <- TRUE
 
-  anovaTable$addColumnInfo(name = "model", title = gettext("Model"),          type = "string", combine = TRUE)
-  anovaTable$addColumnInfo(name = "cases", title = "",                        type = "string")
-  anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number")
-  anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer")
-  anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number")
-  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number")
-  anovaTable$addColumnInfo(name = "p",     title = gettext("p"),              type = "pvalue")
+  anovaTable$addColumnInfo(name = "model", title = gettext("Model"),          type = "string", combine = TRUE, mi = mi("model"))
+  anovaTable$addColumnInfo(name = "cases", title = "",                        type = "string", mi = mi("anovaRow"))
+  anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number", mi = mi("sumSquares"))
+  anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer", mi = mi("df"))
+  anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number", mi = mi("meanSquares"))
+  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall"))
+  anovaTable$addColumnInfo(name = "p",     title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
   if (options[["method"]] == "enter") {
     for (i in seq_along(options$modelTerms))
@@ -340,15 +346,13 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
   if (!is.null(model)) {
     .linregAddInterceptNotShownFootnote(anovaTable, model, options)
-    if (!is.null(pooling))
-      .linregAddPoolingColumns(anovaTable, c(".miRow", ".miRole", ".miHypothesisId", ".miReferenceModelId", ".miTermIds", ".miEstimates", ".miCovariance"))
-    .linregFillAnovaTable(anovaTable, model, options, pooling)
+    .linregFillAnovaTable(anovaTable, model, options)
   }
 
   modelContainer[["anovaTable"]] <- anovaTable
 }
 
-.linregFillAnovaTable <- function(anovaTable, model, options, pooling = NULL) {
+.linregFillAnovaTable <- function(anovaTable, model, options) {
   rowTypes <- list(Regression = gettext("Regression"), Residual = gettext("Residual"), Total = gettext("Total"))
 
   indicesOfModelsWithPredictors <- .linregGetIndicesOfModelsWithPredictors(model, options)
@@ -357,40 +361,34 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     anovaRes    <- .linregGetAnova(model[[i]]$fit, model[[i]]$predictors)
 
     for (rowType in names(rowTypes)) {
-      row <- c(anovaRes[[rowType]], list(.isNewGroup = isNewGroup, model = model[[i]]$title, cases = rowTypes[[rowType]]))
-      if (!is.null(pooling)) {
-        metadata <- if (rowType == "Regression") pooling[[i]] else
-          c(list(.miRole = "skip"), pooling[[i]][c(".miModelId", ".miSpecification", ".miCompleteDf")])
-        row <- c(row, metadata, list(.miRow = tolower(rowType)))
-      }
-      anovaTable$addRows(row)
+      anovaTable$addRows(c(anovaRes[[rowType]], list(.isNewGroup = isNewGroup, model = model[[i]]$title, cases = rowTypes[[rowType]])), miKey = rowType)
       isNewGroup <- FALSE
     }
   }
 }
 
-.linregCreateCoefficientsTable <- function(modelContainer, model, dataset, options, position, pooling = NULL) {
+.linregCreateCoefficientsTable <- function(modelContainer, model, dataset, options, position) {
 
-  coeffTable <- createJaspTable(gettext("Coefficients"))
+  coeffTable <- createJaspTable(gettext("Coefficients"), parent = modelContainer)
   coeffTable$dependOn(c("coefficientEstimate", "coefficientCi", "coefficientCiLevel",
                         "collinearityStatistic", "vovkSellke", "miPooling"))
   coeffTable$position <- position
   coeffTable$showSpecifiedColumnsOnly <- TRUE
 
-  coeffTable$addColumnInfo(name = "model",        title = gettext("Model"),          type = "string", combine = TRUE)
-  coeffTable$addColumnInfo(name = "name",         title = "",                        type = "string")
-  coeffTable$addColumnInfo(name = "unstandCoeff", title = gettext("Unstandardized"), type = "number")
-  coeffTable$addColumnInfo(name = "SE",           title = gettext("Standard Error"), type = "number")
-  coeffTable$addColumnInfo(name = "standCoeff",   title = gettext("Standardized"),   type = "number")
-  coeffTable$addColumnInfo(name = "t",            title = gettext("t"),              type = "number")
-  coeffTable$addColumnInfo(name = "p",            title = gettext("p"),              type = "pvalue")
+  coeffTable$addColumnInfo(name = "model",        title = gettext("Model"),          type = "string", combine = TRUE, mi = mi("model"))
+  coeffTable$addColumnInfo(name = "name",         title = "",                        type = "string", mi = mi("term"))
+  coeffTable$addColumnInfo(name = "unstandCoeff", title = gettext("Unstandardized"), type = "number", mi = mi("coef"))
+  coeffTable$addColumnInfo(name = "SE",           title = gettext("Standard Error"), type = "number", mi = mi("se"))
+  coeffTable$addColumnInfo(name = "standCoeff",   title = gettext("Standardized"),   type = "number", mi = mi("coef", id = "standardized", pool = "mean"))
+  coeffTable$addColumnInfo(name = "t",            title = gettext("t"),              type = "number", mi = mi("t"))
+  coeffTable$addColumnInfo(name = "p",            title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
   .linregAddVovkSellke(coeffTable, options$vovkSellke)
 
   if (options$coefficientCi) {
     overtitle <- gettextf("%.0f%% CI", 100 * options$coefficientCiLevel)
-    coeffTable$addColumnInfo(name = "lower", title = gettext("Lower"), type = "number", overtitle = overtitle)
-    coeffTable$addColumnInfo(name = "upper", title = gettext("Upper"), type = "number", overtitle = overtitle)
+    coeffTable$addColumnInfo(name = "lower", title = gettext("Lower"), type = "number", overtitle = overtitle, mi = mi("lower", level = options$coefficientCiLevel))
+    coeffTable$addColumnInfo(name = "upper", title = gettext("Upper"), type = "number", overtitle = overtitle, mi = mi("upper"))
   }
 
   if (options$collinearityStatistic) {
@@ -403,9 +401,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (!is.null(model)) {
     .linregAddFootnotePredictorsNeverIncluded(coeffTable, model, options)
     .linregAddFootnoteFactors(coeffTable, options[["factors"]], options[["collinearityDiagnostic"]], options[["quadraticTerms"]])
-    if (!is.null(pooling))
-      .linregAddPoolingColumns(coeffTable, ".miTermId")
-    .linregFillCoefficientsTable(coeffTable, model, dataset, options, pooling)
+    .linregFillCoefficientsTable(coeffTable, model, dataset, options)
   }
 
   modelContainer[["coeffTable"]] <- coeffTable
@@ -441,7 +437,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   table$addFootnote(gettext("Missing coefficients are undefined because of singularities. Check the data for anything out of order!"))
 }
 
-.linregFillCoefficientsTable <- function(coeffTable, model, dataset, options, pooling = NULL) {
+.linregFillCoefficientsTable <- function(coeffTable, model, dataset, options) {
   for (i in seq_along(model)) {
     isNewGroup <- i > 1
 
@@ -450,7 +446,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     footnoteRows <- temp[["footnote"]]
 
     for (j in seq_along(coefficients)) {
-      coeffTable$addRows(c(coefficients[[j]], list(.isNewGroup = isNewGroup, model = model[[i]]$title), pooling[[i]][[j]]))
+      coeffTable$addRows(c(coefficients[[j]], list(.isNewGroup = isNewGroup, model = model[[i]]$title)), miKey = names(coefficients)[j])
       isNewGroup <- FALSE
     }
 
@@ -1354,7 +1350,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
       footnote <- list(rows = names[missingCoeffs])
 
 
-    rows <- vector("list", nrow(estimates))
+    rows <- setNames(vector("list", nrow(estimates)), rownames(estimates))
 
     collinearityDiagnostics <- .linregGetVIFAndTolerance(fit)
     dataClasses <- attr(terms(fit), "dataClasses")

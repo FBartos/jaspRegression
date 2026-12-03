@@ -78,11 +78,18 @@ expect_equal(caseOutput$cooksDistance, unname(rowMeans(perFit)), tolerance = 1e-
 expect_equal(vapply(caseTable$data, `[[`, 0, "cooksDistance"), caseOutput$cooksDistance)
 expect_length(caseTable$data, nrow(perFit))
 expect_false(any(vapply(caseTable$footnotes, function(note) identical(note$symbol, "*"), FALSE)))
-expect_true(all(vapply(caseTable$data, function(row) identical(row$residual, "\u2014"), FALSE)))
+caseMeans <- function(field) vapply(caseTable$data, `[[`, 0, field)
+expect_equal(caseMeans("dependent") - caseMeans("predicted"), caseMeans("residual"), tolerance = 1e-10)
+observed <- !is.na(cholesterol$imp$data$chl)
+expect_equal(caseMeans("dependent")[observed], cholesterol$imp$data$chl[observed])
 sourceCases <- cholesterol$jaspResults[[1]]$results$modelContainer$collection$modelContainer_influenceTable
-caseRecipe <- jsonlite::parse_json(sourceCases$data[[1L]]$.miPooling)$outputs[[1L]]
-expect_identical(caseRecipe$inputs, list(estimate = "cooksDistance"))
-expect_identical(caseRecipe$keys, list("caseN"))
+caseRecipes <- jsonlite::parse_json(sourceCases$data[[1L]]$.miPooling)$outputs
+expect_setequal(vapply(caseRecipes, `[[`, "", "id"), c("dependent", "predicted", "residual", "stdResidual", "cooksDistance", "leverage"))
+for (recipe in caseRecipes) {
+  expect_identical(recipe$inputs, list(estimate = recipe$id))
+  expect_identical(recipe$keys, list("caseN"))
+  expect_identical(recipe$rule, "meanPoint")
+}
 expect_null(sourceCases$data[[1L]]$.miModels)
 expect_null(sourceCases$data[[1L]]$mahalanobis)
 caseRuns <- cholesterol$jaspResults[1:2]
@@ -96,6 +103,25 @@ expect_identical(cellSymbols(caseReport$modelContainer_influenceTable, 1L, "cook
 sourceCases$data <- rev(sourceCases$data)
 caseRuns[[1L]]$results$modelContainer$collection$modelContainer_influenceTable <- sourceCases
 expect_error(cholesterol$poolJaspResults(caseRuns, cholesterol$poolingReference), "Imputation 1.*row")
+
+# Verify every optional column, including direction and coefficient order in DFBETAS.
+detailRun <- function(dat) cholesterol$analyse(dat, coefficients = FALSE, dfbetas = TRUE, dffits = TRUE,
+                                              covarianceRatio = TRUE, mahalanobis = TRUE)
+detailRuns <- lapply(mice::complete(cholesterol$imp, "all")[1:3], detailRun)
+detailReport <- cholesterol$poolJaspAnalysis(detailRuns, detailRun(cholesterol$referenceData))
+details <- detailReport$results$modelContainer$collection$modelContainer_influenceTable
+fitDiagnostics <- function(fit) {
+  x <- model.matrix(fit)[, -1L, drop = FALSE]
+  dfb <- dfbetas(fit)
+  colnames(dfb) <- paste0("DFBETAS_", colnames(dfb))
+  cbind(dependent = model.response(model.frame(fit)), predicted = fitted(fit), residual = residuals(fit),
+        stdResidual = rstandard(fit), leverage = hatvalues(fit), cooksDistance = cooks.distance(fit),
+        dffits = dffits(fit), covarianceRatio = covratio(fit), mahalanobis = mahalanobis(x, colMeans(x), cov(x)), dfb)
+}
+expected <- Reduce(`+`, lapply(cholesterol$full$analyses[1:3], fitDiagnostics)) / length(detailRuns)
+expect_setequal(vapply(details$schema$fields, `[[`, "", "name"), c("caseN", colnames(expected)))
+for (field in colnames(expected))
+  expect_equal(vapply(details$data, `[[`, 0, field), unname(expected[, field]), tolerance = 1e-10)
 
 # Reconstruct Rubin's total covariance independently, including off-diagonals.
 checkCovariance <- function(pooled, fits, modelId) {
@@ -541,7 +567,7 @@ for (i in seq_along(scaledRuns)) {
   scaledRuns[[i]] <- runAnalysisSyntax(
     jaspRegression::RegressionLinear(data = dat, dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
                      modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
-                     residualCasewiseDiagnostic = TRUE, miPooling = TRUE),
+                     residualCasewiseDiagnostic = TRUE, leverage = TRUE, miPooling = TRUE),
     view = FALSE, quiet = TRUE
   )[c("status", "results")]
 }
@@ -558,7 +584,7 @@ rawResults <- lapply(seq_along(scaledRuns), function(i) {
   result <- jaspRegression::RegressionLinear(data = mice::complete(cholesterol$imp, i),
     dependent = ~ chl, covariates = ~ bmi, factors = ~ age,
     modelTerms = cholesterol$models, covarianceMatrix = TRUE, descriptives = TRUE, collinearityDiagnostic = TRUE,
-    residualCasewiseDiagnostic = TRUE, miPooling = TRUE)
+    residualCasewiseDiagnostic = TRUE, leverage = TRUE, miPooling = TRUE)
   result$.__enclos_env__$private$getResults()
 })
 expect_equal(poolTables(rawResults, reference = scaledRuns[[1]]), original, tolerance = 1e-10)

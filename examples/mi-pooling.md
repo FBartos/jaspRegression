@@ -128,7 +128,7 @@ For module development and CI, run `validateJaspPoolingDeclarations(poolingRefer
 
 ### Table and contrast coverage
 
-The frequentist **Linear Regression** form has seven poolable tables in this mock. The cholesterol example includes coefficient covariance, collinearity and casewise Cook’s distance. The coefficient table can be hidden independently.
+The frequentist **Linear Regression** form has seven poolable tables in this mock. The cholesterol example includes coefficient covariance, collinearity and casewise diagnostics, including leverage. The coefficient table can be hidden independently.
 
 | Native table | Coverage |
 |---|---|
@@ -139,7 +139,7 @@ The frequentist **Linear Regression** form has seven poolable tables in this moc
 | Descriptives | Rubin-pooled mean and SE, common per-variable N, and SD defined as the square root of the mean sample variance. |
 | Regression Equations; Part And Partial Correlations | Unannotated. An equation could be rebuilt from pooled slopes and intercept. Partial and part correlations need separate statistical rules. |
 | Collinearity Diagnostics | Eigenvalues, condition indices and coefficient variance proportions for the combined design, with their original model blocks and dimensions. |
-| Influential Cases | Mean Cook’s distance by case for the final model. The case number is the row ID. Each input contains every fitted case in the same order. Single-fit influence flags apply only to the ordinary reports. |
+| Influential Cases | Each displayed numeric value is averaged by case over the final fits. Optional columns include leverage, DFFITS, coefficient-specific DFBETAS, covariance ratio and squared Mahalanobis distance. The case number is the row ID. Single-fit flags appear in the ordinary reports. |
 | Residuals Statistics | Unannotated. These include ranges over cases. Predicted values and residuals saved as dataset columns are separate from this table. |
 | Bootstrap Coefficients; Response Optimizer Settings, Solution and Optimization Plot Summary | Outside the fixed ordinary-fit pooling workflow, as are forward/backward/stepwise selection. |
 
@@ -190,7 +190,19 @@ collDiagTable$mi(scaledCrossproduct = function(fit) crossprod(.linregGetScaledPr
 
 The mock checks coefficient order against the registered fit and saves one triangle of the matrix on the block's first row. The pooled table decomposes the equally weighted average once per model. Individual imputations can still be more ill-conditioned. A repeated eigenvalue leaves its individual variance proportions unidentified. A missing matrix affects only that model's diagnostic cells.
 
-**Case diagnostics.** Specify the summary in the declaration. Mean Cook's distance summarizes magnitude for a case. The proportion flagged uses flag count divided by eligible imputation count. When pooling capture is on, the Linear Regression form displays **All cases** and the backend stores every fitted case in the ordinary Influential Cases table. Turning capture off restores the selected threshold. R syntax follows the same rule. The final-model table declares `mi("id")` on `caseN` and `mi("gen")` on `cooksDistance`. These two columns supply the entire calculation. The reference must describe the full case roster. The cholesterol example keeps all 25 rows in its structure-only reference. The report adds the arithmetic-mean marker and omits per-fit influence flags. A pooled flag frequency would be a separate output. For residual extrema, specify whether the target is the mean fit-level extremum or the extremum of casewise means. The latter requires stable case IDs and residuals before aggregation.
+### Influential Cases
+
+The case number uses `mi("id")`. All displayed numeric columns in Linear Regression use `mi("gen")` to summarize the same case across the retained final fits. The table needs no additional model metadata. Pooling capture includes every fitted case in the same order. Turning capture off restores the ordinary threshold. The reference must contain the full case roster.
+
+| Native column | Meaning of the pooled value |
+|---|---|
+| Outcome, predicted value, residual | Arithmetic mean of the completed outcomes, fitted values or raw residuals for that case. An observed outcome stays at its observed value. A missing outcome displays its mean imputation. Mean residual equals mean outcome minus mean fitted value. |
+| Standardized residual | Mean of the signed residuals after each fit applies its own standardization. |
+| Leverage, Cook’s distance | Mean hat-matrix diagonal or mean Cook’s distance across completed fits. |
+| DFFITS, DFBETAS | Mean signed deletion effect on the fitted value or on the named coefficient, respectively, in the units of the diagnostic. Opposite directions can cancel. |
+| Covariance ratio, Mahalanobis | Arithmetic mean of the per-fit covariance determinant ratios or of the squared distances returned by `stats::mahalanobis()`. |
+
+Each quantity describes the completed fits. A prediction interval would require a variance rule for the intended prediction target. The proportion of fits flagging a case would require averaging the per-fit flag indicators. Single-fit threshold stars are omitted from the pooled table. [R regression deletion diagnostics](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/influence.measures.html) · [R squared Mahalanobis distance](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/mahalanobis.html)
 
 ### Column declarations
 

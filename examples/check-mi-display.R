@@ -18,7 +18,8 @@ scenarios <- list(
     list(name = "model1", title = "Weight and cylinders", components = list("wt", "cyl"))
   ), factors = ~ cyl, fChange = TRUE, coefficientCi = TRUE, covarianceMatrix = TRUE,
      descriptives = TRUE, collinearityDiagnostic = TRUE, residualCasewiseDiagnostic = TRUE,
-     residualCasewiseDiagnosticType = "allCases", mahalanobis = TRUE, vovkSellke = TRUE)
+     residualCasewiseDiagnosticType = "allCases", dfbetas = TRUE, dffits = TRUE, covarianceRatio = TRUE,
+     leverage = TRUE, mahalanobis = TRUE, vovkSellke = TRUE)
 )
 scenarios$noCoefficients <- c(scenarios$blocks, list(coefficientEstimate = FALSE))
 

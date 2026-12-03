@@ -1,7 +1,6 @@
 # Does age group explain cholesterol after adjusting for BMI?
 source("inst/examples/mi-setup.R", local = TRUE)
 source("inst/examples/poolJaspResults.R", local = TRUE)
-source("inst/examples/renderPooledJasp.R", local = TRUE)
 
 # Age has three levels. BMI and cholesterol both have missing observations.
 imp <- mice(nhanes2[c("age", "bmi", "chl")], m = 20, maxit = 10, seed = 42, printFlag = FALSE)

@@ -1,7 +1,6 @@
 # Annotate a descriptive-statistics table and pool it across imputations.
 source("inst/examples/mi-setup.R", local = TRUE)
 source("inst/examples/poolJaspResults.R", local = TRUE)
-source("inst/examples/renderPooledJasp.R", local = TRUE)
 source("R/jaspBasePoolingMock.R", local = TRUE)
 
 imp <- mice(nhanes2, m = 5, maxit = 5, seed = 127, printFlag = FALSE)

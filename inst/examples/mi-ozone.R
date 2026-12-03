@@ -1,7 +1,6 @@
 # Does mean ozone concentration increase with temperature?
 source("inst/examples/mi-setup.R", local = TRUE)
 source("inst/examples/poolJaspResults.R", local = TRUE)
-source("inst/examples/renderPooledJasp.R", local = TRUE)
 
 # Use wind as an additional predictor when imputing the missing ozone readings.
 imp <- mice(airquality[c("Ozone", "Temp", "Wind")], m = 10, seed = 804, printFlag = FALSE)

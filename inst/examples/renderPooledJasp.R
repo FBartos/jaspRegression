@@ -1,29 +1,10 @@
-# Source poolJaspResults.R before calling this function. The returned JASP
-# analysis envelope can be passed directly to jaspTools::view().
-# A display recipe maps visible fields to pooled output columns. Its optional
-# related bindings use carried output columns to locate other rows in the table.
-poolJaspAnalysis <- function(results, conf.level = NULL) {
-  if (!is.list(results) || length(results) < 2L)
-    stop("Supply at least two completed JASP analyses.", call. = FALSE)
-
-  template <- results[[1L]]
-  jobs <- tryCatch({
-    if (is.character(template) && length(template) == 1L)
-      template <- jsonlite::fromJSON(template, simplifyVector = FALSE)
-    .readJaspPoolingJobs(template)
-  }, error = function(e) stop("Imputation 1: ", conditionMessage(e), call. = FALSE))
-
-  displays <- lapply(names(jobs), function(id) {
-    job <- jobs[[id]]
-    display <- job$declaration$display
-    if (job$declaration$version != 3L || !is.list(display) || anyDuplicated(names(display)) ||
-        !all(names(display) %in% c("labels", "cells", "related", "confLevel", "note")))
-      stop("Expected a native display recipe for ", id, ".", call. = FALSE)
-    if (!is.null(display$note))
-      .jaspPoolingString(display$note, "display note")
-    display
-  }) |> stats::setNames(names(jobs))
-
+# Use the confidence level requested by the native tables.
+.jaspReportConfidenceLevel <- function(tables, conf.level) {
+  displays <- list()
+  for (table in tables) {
+    for (id in names(table$outputs))
+      displays[[id]] <- .jaspDisplayRecipe(table$outputs[[id]][[1L]], id)
+  }
   levels <- unique(Filter(Negate(is.null), lapply(displays, `[[`, "confLevel")))
   if (length(levels) > 1L)
     stop("The native tables request different confidence levels.", call. = FALSE)
@@ -31,22 +12,22 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
     conf.level <- if (length(levels)) levels[[1L]] else 0.95
   if (length(levels) && !isTRUE(all.equal(conf.level, levels[[1L]])))
     stop("Use the native table's confidence level or omit conf.level.", call. = FALSE)
-
-  results[[1L]] <- template
-  pooled <- poolJaspResults(results, conf.level = conf.level)
-  sourceNames <- vapply(jobs, function(job) job$declaration$table, "")
-  otherTables <- lapply(results[-1L], function(run) {
-    if (is.character(run))
-      run <- jsonlite::fromJSON(run, simplifyVector = FALSE)
-    tables <- Filter(function(node) !is.null(node[["schema"]]) && isTRUE(node[["name"]] %in% sourceNames),
-                     .jaspPoolingNodes(run[["results"]], "collection"))
-    stats::setNames(tables, vapply(tables, `[[`, "", "name"))
-  })
-  .renderJaspPooling(template, jobs, displays, pooled, otherTables)
+  .checkJaspConfidenceLevel(conf.level)
+  conf.level
 }
 
-.renderJaspPooling <- function(template, jobs, displays, pooled, otherTables) {
-  byTable <- split(names(jobs), vapply(jobs, function(job) job$declaration$table, ""))
+.jaspDisplayRecipe <- function(job, id) {
+  display <- job$declaration$display
+  if (job$declaration$version != 3L || !is.list(display) || anyDuplicated(names(display)) ||
+      !all(names(display) %in% c("labels", "cells", "related", "confLevel", "note")))
+    stop("Expected a native display recipe for ", id, ".", call. = FALSE)
+  if (!is.null(display$note))
+    .jaspPoolingString(display$note, "display note")
+  display
+}
+
+# Assemble the native report after each table has been pooled and formatted.
+.assembleJaspReport <- function(template, pooledTables, nImputations) {
   rendered <- methods <- character()
 
   retain <- function(nodes, metadata, properties = character()) {
@@ -56,9 +37,8 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
       name <- entry[["name"]]
       node <- nodes[[name]]
       if (is.null(node)) next
-      if (identical(entry[["type"]], "table") && name %in% names(byTable)) {
-        otherRows <- lapply(otherTables, function(tables) tables[[name]][["data"]])
-        table <- .renderJaspPoolingTable(node, jobs[byTable[[name]]], displays, pooled, otherRows)
+      if (identical(entry[["type"]], "table") && name %in% names(pooledTables)) {
+        table <- pooledTables[[name]]
         nodes[[name]] <- table$table
         methods <<- union(methods, table$methods)
         rendered <<- c(rendered, name)
@@ -79,20 +59,26 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
 
   retained <- retain(template[["results"]], template[["results"]][[".meta"]],
                      properties = c("name", "title", "citation", ".meta"))
-  if (anyDuplicated(rendered) || !setequal(rendered, names(byTable)))
+  if (anyDuplicated(rendered) || !setequal(rendered, names(pooledTables)))
     stop("Could not bind each pooled table to its native results metadata.", call. = FALSE)
 
   result <- template[names(template) %in% c("id", "name", "title", "status", "revision", "results")]
   result[["results"]] <- retained$nodes
   introId <- tail(make.unique(c(names(retained$nodes), "poolingIntroduction")), 1L)
-  intro <- .jaspPoolingIntro(introId, length(otherTables) + 1L, methods)
+  intro <- .jaspPoolingIntro(introId, nImputations, methods)
   result[["results"]][[introId]] <- intro
   introMeta <- list(name = introId, title = intro$title, info = "", type = "htmlNode")
   result[["results"]][[".meta"]] <- c(list(introMeta), as.list(retained$meta))
   .stripJaspPoolingFields(result)
 }
 
-.renderJaspPoolingTable <- function(table, jobs, displays, pooled, otherRows) {
+.renderJaspPoolingTable <- function(sources, outputs, pooled) {
+  table <- sources[[1L]]
+  otherRows <- lapply(sources[-1L], `[[`, "data")
+  jobs <- lapply(outputs, `[[`, 1L)
+  displays <- lapply(jobs, function(job) job$declaration$display)
+
+  # Start from the original labels, groups and column formats.
   source <- table[["data"]]
   fields <- table[["schema"]][["fields"]]
   columns <- vapply(fields, `[[`, "", "name")
@@ -177,6 +163,7 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
     wrote
   }
 
+  # Write each statistic to its row and any related rows (such as residual df).
   for (id in names(jobs)) {
     job <- jobs[[id]]
     values <- pooled[[id]]
@@ -211,6 +198,7 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
       tableNotes <- union(tableNotes, display$note)
   }
 
+  # Format pooled numbers and distinguish unavailable values from structural blanks.
   for (i in which(fractional)) {
     if (identical(fields[[i]]$type, "integer")) {
       fields[[i]]$type <- "number"
@@ -230,6 +218,7 @@ poolJaspAnalysis <- function(results, conf.level = NULL) {
     rows[[row]][columns[col]] <- list(value)
   }
 
+  # Attach the method markers and table-specific notes.
   methods <- intersect(names(.jaspPoolingLegend), as.vector(cellMethods))
   footnotes <- as.list(table[["footnotes"]])
   for (method in methods) {

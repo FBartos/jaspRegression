@@ -19,6 +19,18 @@ jaspTools::view(pooledAnalysis)    # Pooled values in the same native tables
 
 Run `source("examples/check-mi-pooling.R")` for the numerical comparisons and discovery checks. `examples/check-mi-display.R` independently renders the original regression module and the revised module in Chromium to compare their single-analysis tables.
 
+## Reading the pooling code
+
+Start with `poolJaspAnalysis()` in [poolJaspResults.R](../inst/examples/poolJaspResults.R). It finds the annotated tables, pools and fills each table in a loop, then places the completed tables into the report. `poolJaspResults()` uses the same table loop for numerical output. Sourcing this file loads its companion scripts.
+
+| To follow | Open |
+|---|---|
+| How tables, models and rows match across imputations, and how missing inputs are reported | [jaspPoolingInputs.R](../inst/examples/jaspPoolingInputs.R) |
+| Which inputs each rule requires, how it checks them, and how it calculates the result | [jaspPoolingRules.R](../inst/examples/jaspPoolingRules.R) |
+| Where pooled values, denominator df, and footnotes go in the report | [renderPooledJasp.R](../inst/examples/renderPooledJasp.R) |
+
+In the rules file, start with `rubinScalar` for a coefficient and its SE. For an omnibus or model-change test, follow `jointZero` into `.poolJaspJoint()`: one tested coefficient uses the squared pooled t, and several use finite-df D1 with their covariance. The descriptive and Fisher-scale rules follow in their own sections.
+
 ## Running and interpreting the examples
 
 1. Impute once with mice. Run the fixed regression on each completed dataset using the module's syntax wrapper and the jaspSyntax form parser.
@@ -67,6 +79,6 @@ The adapter verifies nesting and aligns coefficients by name. It uses the same c
 1. Move the column declaration helper and model registration API to jaspBase. Put the model registry on the results container and scope its lifetime to the analysis evaluation. Preserve model registration order and separate reference-only models from displayed blocks.
 2. Extend the existing jaspTable R wrapper with the optional column annotation and stable row key. The mock uses an R6 subclass to accept these arguments. Existing calls without annotations still use the ordinary table defaults. The optional `visible` flag keeps the F Change definition available to the pooler when that column is hidden.
 3. Store annotations, stable keys and the required fit summaries directly in native table metadata. Carry them through both result JSON and the native save/restore paths. The mock adapts them to the existing reader by writing hidden columns and one descriptor per table. Full fit objects and design matrices are used only during construction.
-4. Update the reader in [poolJaspResults.R](../inst/examples/poolJaspResults.R) and the report writer in [renderPooledJasp.R](../inst/examples/renderPooledJasp.R) to consume the native metadata. Keep the existing format readers for saved demo results. Remove the local constructor and subclass once jaspBase supplies the API.
+4. Update the reader in [jaspPoolingInputs.R](../inst/examples/jaspPoolingInputs.R) and the report writer in [renderPooledJasp.R](../inst/examples/renderPooledJasp.R) to consume the native metadata. Keep the existing format readers for saved demo results. Remove the local constructor and subclass once jaspBase supplies the API.
 
 Run `examples/check-mi-pooling.R` to compare the pooled results with mice and check serialization, missing rows and report placement. Run `examples/check-mi-display.R <output-directory> <Chromium-executable>` from the module root to compare ordinary result tables and their rendered HTML with the pre-demo module.

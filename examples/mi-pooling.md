@@ -1,5 +1,7 @@
 # Multiple-imputation regression prototype
 
+For module changes after infrastructure integration, start with the [maintainer guide to adding pooling](mi-pooling-maintainers.md). This walkthrough covers the demonstration, statistical decisions and the port to jaspBase.
+
 Open R 4.5.2 in the root of this jaspRegression branch and source an example.
 
 ```r
@@ -34,25 +36,13 @@ In the rules file, start with `rubinScalar` for a coefficient and its SE. For an
 
 ## Choosing a column annotation
 
-| What the column contains | Declaration | Common uses and required inputs |
-|---|---|---|
-| A row or model identifier | `mi("id")`, `mi("model")` | Use `id` for variables, terms, contrasts, ANOVA row types or dimensions. Multiple ID columns form a composite key in a plain table. `model` links a displayed block to its registered fit. |
-| A descriptive point summary | `mi("gen")` | Average the same quantity across retained imputations. SS, MS and standardized slopes use this declaration. Use `pool = "rms"` for SD or RMSE (average on the variance scale), and `pool = "common"` for an invariant value. Add `threshold = cutoff` for the percentage above a cutoff, or `threshold = c(lower, upper)` for the percentage outside the closed interval. |
-| A scalar estimate with uncertainty | `mi("coef")`, `mi("se")` | Rubin pooling uses the estimate, within-fit SE and complete-data df. The same `t`, `df`, `p`, `lower` and `upper` roles place the recomputed results. A contrast table can additionally declare its family, null and adjustment. Descriptive sample means use `mean`, `se` and `n` because their complete-data df is N − 1. |
-| A nested comparison | `mi("F", test = "overall")` or `mi("F", ref = "previous")` | One hypothesis supplies F, `df1`, `df2` and `p`. The ANOVA layout uses its existing `df` column for both numerator and residual df. The pooling settings choose coefficient-based or likelihood inference. |
-| Explained variance | `mi("R2")` | Raw and adjusted R² use the same Fisher signed-root calculation. Use `adjusted = TRUE` for the adjusted column because its input may be negative. `mi("R")` displays the pooled root from the raw R² calculation. Applies to ordinary unweighted intercept models. |
-| A coefficient covariance | `mi("covariance", term = coefficientId)` | Total covariance uses each fit's covariance and matched coefficient estimates. |
-| Collinearity diagnostics | See [combined-design attachment](#combined-design-attachment) | Eigenvalues, condition indices and coefficient variance proportions are outputs of one model-block calculation. |
-
-A plain table containing case IDs and a numeric diagnostic needs only `mi("id")` and `mi("gen")` to take its casewise mean. Every retained run must supply the same ordered cases. Generic columns can sit alongside inferential columns in the demonstrated model layouts. The numerical interface returns `pooled[[tableId]][[outputId]]`. For a generic summary the output ID is the declared column name, so two tables can both declare `score`.
-
-Signed Pearson, partial and semipartial correlations remain proposed extensions. Their sampling variances and the distinction from multiple R are described below.
+The [maintainer’s role and settings reference](mi-pooling-maintainers.md#choose-the-roles-for-the-table) lists the supported layouts, required inputs and optional arguments. Signed Pearson, partial and semipartial correlations are proposed extensions, discussed below.
 
 ## Running and interpreting the examples
 
 1. Impute once with mice. Run the fixed regression on each completed dataset using the module's syntax wrapper and the jaspSyntax form parser.
 2. With `miPooling = TRUE`, the module registers each fitted model once and tags statistics in the existing table declarations. The mock obtains complete-data df and coefficient covariances from the fits.
-3. `poolJaspAnalysis()` puts each pooled value in its original row and column. The report opens with the number of imputations and a key to the methods actually used. Symbols on the corresponding cells refer back to this key. Table footnotes explain details specific to that table. The joint-test symbols are † for D1, ‡ for D2, and § for D3. By default the prototype uses D1 for multi-parameter tests and scalar Rubin pooling for one-parameter tests. An em dash marks a value available in an individual analysis that has no pooled value, such as R² change. Structurally empty cells, such as the standardized intercept, stay empty. `poolJaspResults()` returns the numerical data frames.
+3. `poolJaspAnalysis()` puts each pooled value in its original row and column. The report opens with the number of imputations and a key to the methods actually used. Symbols on the corresponding cells refer back to this key. Table footnotes explain details specific to that table. The implemented joint-test markers are † for D1 and ‡ for D2. D3 appears only as an unused legend marker and an R-only reference comparison. By default the prototype uses D1 for multi-parameter tests and scalar Rubin pooling for one-parameter tests. An em dash marks a value available in an individual analysis that has no pooled value, such as R² change. Structurally empty cells, such as the standardized intercept, stay empty. `poolJaspResults()` returns the numerical data frames.
 4. Compare with `mice::pool()`, `mice::pool.r.squared()`, and `mice::D1()` on the same completed data. A one-df test uses the squared pooled coefficient t and its Barnard-Rubin df. A multi-df test uses finite-df D1. The prototype supports fixed models with ordinary coefficient estimates.
 
 For unweighted regression with an intercept, the Model Summary follows the R² method in mice. Transform each model's multiple R using Fisher's z, average across imputations, then back-transform. The pooled R² is the square of this pooled R. For adjusted R², mice 3.19.0 applies the same transform to the signed square root of each adjusted R². Individual negative values are allowed. The prototype displays a footnoted `NA` when the pooled root is negative (squaring would reverse its sign), when the transform is undefined, or for mixed perfect and imperfect fits. Identical perfect values give one if the underlying fits pass the variance checks. Weighted and no-intercept fits are outside these R² recipes. [mice R² method](https://amices.org/mice/reference/pool.r.squared.html)
@@ -79,7 +69,7 @@ These checks establish compatibility for a declared rule. For ordinary fixed-ran
 
 ## Failed imputations
 
-Both entry points require the same explicit `reference` in strict and drop mode. The runner builds it once from the intended full design, before processing imputations. In this mock the regression examples reuse their analysis function on complete reference rows, and the cholesterol example verifies that all intended factor levels are represented. A complete-case subset is suitable only when it preserves the intended design and estimability. For the native integration, the runner should obtain the structure directly from the analysis and its known full design. It should never infer the target from the first or most frequent imputed fit. The F Change reference model has a separate purpose: it defines a hypothesis within one imputation.
+Both entry points require the same explicit `reference` in strict and drop mode. The runner builds it once from the intended full design, before processing imputations. The ozone example uses complete reference rows. The cholesterol example retains the full case roster, fills missing numeric reference values with placeholders and checks the intended factor levels. A complete-case subset is suitable only when it preserves the intended rows, design and estimability. For the native integration, the runner should obtain the structure directly from the analysis and its known full design. It should never infer the target from the first or most frequent imputed fit. The F Change reference model has a separate purpose: it defines a hypothesis within one imputation.
 
 ```r
 poolingReference <- jaspPoolingReference(fullStructureRun)
@@ -120,11 +110,11 @@ For module development and CI, run `validateJaspPoolingDeclarations(poolingRefer
 - **Sources of inputs.** A table can use its own cells and shared model information. Hiding the Coefficients table must leave a model-comparison test unchanged. The analysis certifies nesting and identifies the tested terms; the pooler checks cross-imputation compatibility.
 - **Model metadata for covariance and D3.** Registration has access to the live fit and its named coefficients. A result saved for later pooling contains only what the adapter writes into it. The coefficient covariance table stores its matching coefficient estimates to compute the between-imputation covariance. For D3, the full and reduced unweighted Gaussian models can each supply the full coefficient vector, classical coefficient covariance (or design cross-product), RSS and sample size. These summaries permit likelihood evaluation at pooled parameters without storing observations. Collect the additional quantities only when requested.
 - **Custom hypotheses and multiplicity.** When the analysis defines a joint hypothesis using independent rows of a contrast matrix L and a null vector h, it can register the named contrasts Lβ − h and L V L′, with V the within-fit coefficient covariance. The simple block test already stores exactly these quantities for a subset of coefficients tested against zero. If the full β and V are shared, a hypothesis needs only its definition. The scalar contrast-family annotation records the adjustment method and family identifier; for Holm, pool the individual tests and adjust their pooled p-values within that family. The finite-df reference example exercises the table API.
-- **Native layout.** The ordinary analysis declares optional R² CI columns. The pooled report fills the same cells when displayed. A prediction table needing future-observation intervals may request the residual scale once per model block in its table metadata.
-- **Scale and uncertainty.** The current standardized slope is a point mean. If the analysis supplies an SE appropriate to that standardized estimand, declare it as a second estimate/SE family and compute the pooled CI from its total variance. For a ratio, pool on the appropriate analysis scale and back-transform the estimate and CI for display. Per-imputation CI endpoints alone do not define scalar Rubin pooling.
+- **Native layout.** Adding pooled R² intervals would require both CI columns in the ordinary analysis and an interval rule. The implemented R² roles return point estimates. A prediction table needing future-observation intervals may request the residual scale once per model block in its table metadata.
+- **Scale and uncertainty.** The current standardized slope is a point mean. A future second estimate/SE family would require a suitable within-fit SE for that standardized estimand and support for binding both families in one coefficient table. For a ratio, pool on the appropriate analysis scale and back-transform the estimate and CI for display. Per-imputation CI endpoints alone do not define scalar Rubin pooling.
 - **Supported inference.** The demo supports scalar Rubin pooling, finite-df D1, D2 likelihood, total coefficient covariance, and declared descriptive and Fisher-scale rules. D2 Wald remains an R-only demonstration. D3 and D4 are outside the metadata-only implementation. [mice D2](https://amices.org/mice/reference/D2.html) · [mice D3](https://amices.org/mice/reference/D3.html)
 
-## What a regression maintainer changes
+## Regression coverage and design decisions
 
 ### Table and contrast coverage
 
@@ -214,30 +204,7 @@ Linear Regression uses the configured Cook’s-distance and standardized-residua
 
 ### Column declarations
 
-See the annotated table constructors in [regressionlinear.R](../R/regressionlinear.R). Register the fitted blocks in their analysis order on the common container. The container declares the metadata capture switch once with `miCapture(..., option = "miPooling", enabled = pooling)`. The shared table constructor registers that cache dependency for annotated tables so changing the switch rebuilds their hidden metadata. Declare each role beside the column it describes in `addColumnInfo()`, including inside shared helpers. The parent controls capture for the analysis. An ordinary parent defaults to capture off. A standalone example can opt in once with `miCapture(parent, enabled = TRUE)`. Each table declares its ordinary analysis options as before. The model label already written to each row connects it to its registered ID.
-
-```r
-modelContainer <- registerMiModel(modelContainer, id = "model0", label = block$title,
-                                  fit = block$fit, weights = options$weights)
-coeffTable <- createJaspTable(gettext("Coefficients"), parent = modelContainer)
-coeffTable$addColumnInfo(name = "unstandCoeff", title = gettext("Unstandardized"),
-                         type = "number", mi = mi("coef"))
-coeffTable$addColumnInfo(name = "SE", title = gettext("Standard Error"),
-                         type = "number", mi = mi("se"))
-```
-
-Declare `mi("model")` and `mi("id")` on the identifying columns. The primary coefficient, SE, t, p and confidence-limit columns form one family by default. The Standardized column declares `mi("gen")` for its point mean. The confidence level comes from the existing CI option. Where a label is translated or abbreviated, pass the existing machine key as `miKey` on the ordinary row insertion. For example, a coefficient row uses its name from the fit, and the ANOVA row uses `rowType`. Summary rows already have a unique model ID.
-
-| Declaration on the F column | Reference |
-|---|---|
-| `mi("F", test = "overall")` | Test all non-intercept coefficients against zero. |
-| `mi("F", ref = "previous")` | Compare successive displayed model blocks in registration order. For the first block, the linear-model adapter tests its slopes against the usual null. An intercept-only first block has no test. |
-| `mi("F", ref = "first")` | Compare each later block with the first displayed block. The first block has no test. |
-| `mi("F", ref = miModel("base"))` | Compare with a registered model ID. Register an undisplayed baseline with `registerMiModel(..., id = "base", fit = baselineFit, referenceOnly = TRUE)`. |
-
-The `term` argument on a covariance or variance-proportion column identifies its coefficient coordinate. The `id` role identifies a table row.
-
-The analysis specifies nested comparisons. The adapter checks that the reference coefficients are present and selects the requested coefficients by name. It uses the same comparison when writing F, df and p, including when only the df and p columns are visible. The ANOVA layout binds numerator df to the Regression row and denominator df to the Residual row. Numeric pooling still works when a display option hides a column.
+See [adding model information and choosing the comparison reference](mi-pooling-maintainers.md#add-model-information-only-where-the-layout-needs-it) for the module-facing API and row keys. The [native table declarations](../R/regressionlinear.R) and [shared diagnostic columns](../R/commonglm.R) show how Linear Regression uses it.
 
 ## Porting the mock to jaspBase
 

@@ -16,6 +16,10 @@
 **JASP Regression module** is a core module for JASP that provides tools for evaluating the association between variables. The Regression module offers a wide range of functionalities, including frequentist and Bayesian correlation, linear regression, logistic regression, and a generalized linear model.
 
 
+## Multiple-imputation pooling
+
+See the [module maintainer guide](examples/mi-pooling-maintainers.md) for table declarations, supported roles, model attachments and validation. The [regression prototype walkthrough](examples/mi-pooling.md) includes runnable examples and the jaspBase porting notes.
+
 ## R Packages
 
 <img src='https://www.r-project.org/logo/Rlogo.svg' width='100' height='78' align='right'/>

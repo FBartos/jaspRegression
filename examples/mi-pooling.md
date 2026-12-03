@@ -71,7 +71,7 @@ The JASP workflow applies one options form to every completed dataset. That fixe
 | Decision | Justification and boundary |
 |---|---|
 | Check the ordered coefficient names for each model and require finite estimates and positive SEs. | A level can disappear or a coefficient can become aliased in a completed dataset. Magnitudes of valid estimates and SEs are expected to vary. Registered model IDs cover a hidden Coefficients table as well. |
-| Check each annotated table's schema, row order, stable keys and pattern of defined estimates. | The form fixes the requested layout. These checks catch missing, duplicated or permuted contrasts and permit an intentionally empty cell when it is empty throughout. |
+| Check each annotated table's schema, row order, stable keys and pattern of defined estimates. | The form fixes the requested layout. These checks catch missing, duplicated or permuted contrasts and permit an intentionally empty cell when it is empty throughout. For a plain ID-keyed arithmetic mean, the row IDs establish structure and a missing numeric operand affects only that cell. |
 | Require a common estimand and complete-data df for each inferential output in this fixed-model demo. | The workflow assumes the same observations, units, coding, weights and interpretation of the contrast in each completed dataset. A coefficient name alone cannot certify these properties for arbitrary imported fits. An analysis with a data-dependent reference grid must encode stable cell identities or supply an appropriate comparison rule. |
 | Validate the inputs of the selected pooling rule. | Scalar Rubin pooling needs an estimate, its SE and complete-data df. D1 also needs the tested coefficients' covariance. A structurally compatible set of analyses can still give an undefined pooled test, particularly with few imputations. |
 
@@ -192,7 +192,7 @@ The mock checks coefficient order against the registered fit and saves one trian
 
 ### Influential Cases
 
-The case number uses `mi("id")`. All displayed numeric columns in Linear Regression use `mi("gen")` to summarize the same case across the retained final fits. The table needs no additional model metadata. Pooling capture includes every fitted case in the same order. Turning capture off restores the ordinary threshold. The reference must contain the full case roster.
+The case number uses `mi("id")`. The remaining numeric columns use `mi("gen")` to summarize the same case across the retained final fits. The table needs no additional model metadata. Pooling capture includes every fitted case in the same order. Turning capture off restores the ordinary threshold. The reference must contain the full case roster.
 
 | Native column | Meaning of the pooled value |
 |---|---|
@@ -201,6 +201,8 @@ The case number uses `mi("id")`. All displayed numeric columns in Linear Regress
 | Leverage, Cook’s distance | Mean hat-matrix diagonal or mean Cook’s distance across completed fits. |
 | DFFITS, DFBETAS | Mean signed deletion effect on the fitted value or on the named coefficient, respectively, in the units of the diagnostic. Opposite directions can cancel. |
 | Covariance ratio, Mahalanobis | Arithmetic mean of the per-fit covariance determinant ratios or of the squared distances returned by `stats::mahalanobis()`. |
+
+For a mean in a plain ID-keyed table, an undefined input in any retained imputation gives a footnoted `NA` for that cell. All tables use the same retained fits. For example, deleting a unit-leverage case loses rank and makes the coefficient-vector DFBETAS comparison undefined. Changes to case IDs, row order or the fitted coefficient structure still use the usual strict/drop checks.
 
 Each quantity describes the completed fits. A prediction interval would require a variance rule for the intended prediction target. The proportion of fits flagging a case would require averaging the per-fit flag indicators. Single-fit threshold stars are omitted from the pooled table. [R regression deletion diagnostics](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/influence.measures.html) · [R squared Mahalanobis distance](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/mahalanobis.html)
 

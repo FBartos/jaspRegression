@@ -856,6 +856,14 @@
   influenceRes <- influence.measures(model)
   nDFBETAS     <- length(names(model$coefficients))
 
+  # When deleting a unit-leverage case loses rank, the full coefficient
+  # vector cannot be compared. influence.measures() can return zero DFBETAS.
+  if ("dfbetas" %in% influenceMeasures && !inherits(model, "glm") && inherits(model, "lm")) {
+    unitLeverage <- which(influenceRes$infmat[, "hat"] == 1)
+    influenceRes$infmat[unitLeverage, seq_len(nDFBETAS)] <- NaN
+    influenceRes$is.inf[unitLeverage, seq_len(nDFBETAS)] <- FALSE
+  }
+
   optionToColInd <- function(x, nDFBETAS) {
     switch(x,
            "dfbetas"  = 1:nDFBETAS,

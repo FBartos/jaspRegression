@@ -179,7 +179,8 @@ validateJaspPoolingDeclarations <- function(reference) {
     .jaspImputationFailure("rows", "Different expected row keys for ", id, ".")
   if (!identical(observed$carry[names(expected$carry)], expected$carry))
     .jaspImputationFailure("labels", "Different carried values for ", id, ".")
-  if (!identical(lapply(observed$rows, .jaspReferenceEstimand), lapply(expected$rows, .jaspReferenceEstimand)))
+  if (!identical(expected$declaration$missing, "cell") &&
+      !identical(lapply(observed$rows, .jaspReferenceEstimand), lapply(expected$rows, .jaspReferenceEstimand)))
     .jaspImputationFailure("estimand", "Different defined estimates or tested terms for ", id, ".")
   if (!structureOnly && !identical(lapply(observed$rows, .jaspPoolingIdentity),
                                    lapply(expected$rows, .jaspPoolingIdentity)))
@@ -292,6 +293,7 @@ validateJaspPoolingDeclarations <- function(reference) {
         !all(names(recipe) %in% c("id", "rule", "keys", "identity", "carry", "inputs", "columns", "where", "expectedKeys",
                                   if (identical(recipe$rule, "coefficientCovariance")) "columnTerm",
                                   if (identical(recipe$rule, "combinedDesign")) "coordinates",
+                                  if (identical(recipe$rule, "meanPoint")) "missing",
                                   if (identical(recipe$rule, "rubinScalar")) "contrast",
                                   "display")))
       stop("Invalid pooling output recipe on table ", tableId, ".")
@@ -383,6 +385,10 @@ validateJaspPoolingDeclarations <- function(reference) {
   declaration <- list(table = table$name, rule = rule, keys = keys, display = recipe[["display"]],
                       identity = identity, inputs = bindingOrder(inputs), carry = bindingOrder(carry),
                       columns = bindingOrder(columns), where = where)
+  if (!is.null(recipe$missing)) {
+    if (!identical(recipe$missing, "cell")) stop("Unknown missing-value policy for ", id, ".")
+    declaration$missing <- recipe$missing
+  }
   if (rule == "coefficientCovariance")
     declaration$columnTerm <- .jaspPoolingString(recipe$columnTerm, "covariance column term")
   if (rule == "combinedDesign") {

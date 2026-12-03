@@ -211,7 +211,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   stop(errorCondition(paste0(...), class = "jaspMiDeclarationError", call = NULL))
 }
 
-.miGenericRecipes <- function(annotations, keys, carry, labels, identity = NULL, expectedKeys = NULL) {
+.miGenericRecipes <- function(annotations, keys, carry, labels, identity = NULL, expectedKeys = NULL, missing = NULL) {
   generic <- Filter(function(a) identical(a$stat, "gen"), annotations)
   lapply(names(generic), function(field) {
     a <- generic[[field]]
@@ -225,6 +225,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
                    inputs = list(estimate = field), columns = setNames(list("estimate"), field), display = display)
     recipe$identity <- identity
     recipe$expectedKeys <- expectedKeys
+    if (method == "mean") recipe$missing <- missing
     recipe
   })
 }
@@ -242,7 +243,9 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
       .miDeclarationError("Unexpected option on a descriptive or ID column.")
   carry <- as.list(setNames(keys, keys))
   labels <- as.list(keys)
-  outputs <- .miGenericRecipes(annotations, keys, carry, labels)
+  # The explicit IDs define these rows. A missing numeric value can make its
+  # own average unavailable even when every case and model is present.
+  outputs <- .miGenericRecipes(annotations, keys, carry, labels, missing = "cell")
   if (length(special)) {
     col <- setNames(names(special), special)
     means <- col[c("mean", "se")]

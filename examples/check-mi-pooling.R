@@ -123,6 +123,38 @@ expect_setequal(vapply(details$schema$fields, `[[`, "", "name"), c("caseN", coln
 for (field in colnames(expected))
   expect_equal(vapply(details$data, `[[`, 0, field), unname(expected[, field]), tolerance = 1e-10)
 
+# The fit is full rank, but deleting case 12 in the first completed dataset
+# removes a factor level. Undefined diagnostics affect individual cells only.
+set.seed(1)
+one <- data.frame(y = rnorm(12), x = rnorm(12), g = factor(c(rep("a", 5), rep("b", 6), "c")))
+two <- one
+two$g[11] <- "c"
+datasets <- list(one, two, transform(two, y = y + 0.5 * (seq_along(y) == 11)))
+caseFits <- lapply(datasets, function(dat) lm(y ~ x + g, dat))
+edges <- lapply(datasets, function(dat) jaspTools::runAnalysisSyntax(
+  jaspRegression::RegressionLinear(data = dat, dependent = ~ y, covariates = ~ x, factors = ~ g,
+    modelTerms = list(list(name = "model0", title = "M", components = list("x", "g"))),
+    residualCasewiseDiagnostic = TRUE, dfbetas = TRUE, leverage = TRUE, dffits = TRUE,
+    covarianceRatio = TRUE, miPooling = TRUE), view = FALSE, quiet = TRUE)[c("status", "results")])
+expect_equal(unname(hatvalues(caseFits[[1]])[12]), 1)
+for (ref in edges[1:2]) {
+  for (mode in c("error", "drop")) {
+    pooled <- cholesterol$poolJaspAnalysis(edges, ref, on_failure = mode)
+    tabs <- pooled$results$modelContainer$collection
+    if (mode == "drop") expect_true(all(attr(pooled, "imputations")$retained))
+    row <- tabs$modelContainer_influenceTable$data[[12]]
+    for (field in c("stdResidual", "cooksDistance", "dffits", "covarianceRatio", grep("^DFBETAS_", names(row), value = TRUE))) {
+      expect_identical(row[[field]], "NA")
+      note <- row$.footnotes[[field]][[1L]] + 1L
+      expect_match(tabs$modelContainer_influenceTable$footnotes[[note]]$text, "undefined")
+    }
+    expect_equal(row$leverage, mean(vapply(caseFits, function(fit) hatvalues(fit)[12], 0)))
+    expect_equal(row$predicted, mean(vapply(caseFits, function(fit) fitted(fit)[12], 0)))
+    expect_true(is.finite(tabs$modelContainer_influenceTable$data[[1]]$stdResidual))
+    expect_true(is.finite(tabs$modelContainer_coeffTable$data[[1]]$SE))
+  }
+}
+
 # Reconstruct Rubin's total covariance independently, including off-diagonals.
 checkCovariance <- function(pooled, fits, modelId) {
   terms <- setdiff(names(coef(fits[[1L]])), "(Intercept)")

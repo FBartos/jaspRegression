@@ -7,7 +7,7 @@ miModel <- function(id) structure(id, class = "miModelReference")
 
 # Both toggle directions must invalidate the tables' hidden metadata, including
 # tables created while capture is off. Leave the underlying model cache alone.
-miCapture <- function(parent, option, enabled) {
+miCapture <- function(parent, option = NULL, enabled) {
   attr(parent, "miCaptureOption") <- option
   attr(parent, "miCaptureEnabled") <- isTRUE(enabled)
   parent
@@ -48,7 +48,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
   models <- attr(parent, "miModels", exact = TRUE)
   option <- attr(parent, "miCaptureOption", exact = TRUE)
   table <- .miTable$new(..., models = models, perFitFootnotes = perFitFootnotes,
-                        capture = is.null(option) || isTRUE(attr(parent, "miCaptureEnabled", exact = TRUE)))
+                        capture = isTRUE(attr(parent, "miCaptureEnabled", exact = TRUE)))
   if (!is.null(option)) table$dependOn(option)
   table
 }
@@ -93,7 +93,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
     },
     addColumnInfo = function(name = NULL, ..., mi = NULL, visible = TRUE) {
       if (visible) super$addColumnInfo(name = name, ...)
-      if (!is.null(mi)) private$annotations[[name]] <- mi
+      if (private$capture && !is.null(mi)) private$annotations[[name]] <- mi
       invisible(NULL)
     },
     mi = function(family = NULL, adjust = "none", null = 0, scaledCrossproduct = NULL) {
@@ -109,7 +109,7 @@ createJaspTable <- function(..., parent = NULL, perFitFootnotes = FALSE) {
     },
     addRows = function(rows, rowNames = NULL, miKey = NULL) {
       if (private$plain()) return(super$addRows(private$markPlainRows(rows), rowNames))
-      if (!is.null(private$models)) {
+      if (private$capture && !is.null(private$models)) {
         design <- !is.null(private$scaledCrossproduct)
         if (is.data.frame(rows) && !design) {
           if (length(miKey) != nrow(rows)) stop("Supply one pooling row key per data frame row.")

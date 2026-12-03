@@ -17,6 +17,7 @@ contrastRows <- function(dat) {
 analyse <- function(dat, options = contrastOptions) {
   native <- jaspBase:::create_cpp_jaspResults("Age contrasts at BMI 25", NULL)
   results <- jaspBase:::jaspResultsR$new(native)
+  results <- miCapture(results, enabled = TRUE)
   table <- createJaspTable("Age contrasts at BMI 25", parent = results)
   table$addColumnInfo(name = "contrast", type = "string", mi = mi("id"))
   table$addColumnInfo(name = "estimate", type = "number", mi = mi("coef"))

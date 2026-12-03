@@ -629,9 +629,10 @@ expect_named(poolTables(means$runs)$descriptives, "pooledMeans")
 
 # The same generic declarations work without regression models or fit metadata.
 # Identical numerical column names in two tables remain independent outputs.
-plainRun <- function(x) {
+plainRun <- function(x, capture = TRUE) {
   native <- jaspBase:::create_cpp_jaspResults("Generic summaries", NULL)
   parent <- jaspBase:::jaspResultsR$new(native)
+  if (capture) parent <- jaspRegression:::miCapture(parent, enabled = TRUE)
   for (id in c("left", "right")) {
     table <- jaspRegression:::createJaspTable(id, parent = parent)
     mi <- jaspRegression:::mi
@@ -653,6 +654,9 @@ plainRun <- function(x) {
   native$getResults()
 }
 plain <- lapply(c(1, 3), plainRun)
+ordinary <- jsonlite::parse_json(plainRun(1, capture = FALSE))$results
+for (id in c("left", "right"))
+  expect_false(any(startsWith(unlist(lapply(ordinary[[id]]$data, names)), ".mi")))
 plainReport <- means$poolJaspAnalysis(plain, plain[[1]])$results
 plainValues <- means$poolJaspResults(plain, plain[[1]])
 for (id in c("left", "right")) {
@@ -762,6 +766,7 @@ expect_equal(poolTables(tinyUnits)$descriptives$pooledMeans$df, means$pooled$df,
 comparisonRun <- function(dat, reference, onlyFirst = FALSE) {
   native <- jaspBase:::create_cpp_jaspResults("Model comparisons", NULL)
   parent <- jaspBase:::jaspResultsR$new(native)
+  parent <- jaspRegression:::miCapture(parent, enabled = TRUE)
   register <- jaspRegression:::registerMiModel
   parent <- register(parent, "baseline", lm(chl ~ 1, dat), referenceOnly = TRUE)
   showNull <- identical(reference, "first") && !onlyFirst

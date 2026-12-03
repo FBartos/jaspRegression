@@ -767,7 +767,7 @@
 
 
 # Table: Influential cases
-.glmInfluenceTable <- function(jaspResults, model, dataset, options, ready, position, caseId = NULL, caseMean = NULL) {
+.glmInfluenceTable <- function(jaspResults, model, dataset, options, ready, position) {
 
   tableOptionsOn <- c(options[["dfbetas"]],
                       options[["dffits"]],
@@ -811,17 +811,17 @@
   if (is.null(model)) {
     for (option in tableOptionsClicked) {
       colTitle    <- tableOptionToColName(option)
-      influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number")
+      influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number", mi = mi("gen"))
     }
   } else {
 
 
     depType <- if (is.numeric(dataset[[options[["dependent"]]]]))  "number" else "string"
-    influenceTable$addColumnInfo(name = "caseN", title = "Case Number", type = "integer", mi = caseId)
-    influenceTable$addColumnInfo(name = "stdResidual", title = gettext("Std. Residual"),   type = "number", format = "dp:3", mi = caseMean)
-    influenceTable$addColumnInfo(name = "dependent",   title = options$dependent,          type = depType, mi = if (depType == "number") caseMean)
-    influenceTable$addColumnInfo(name = "predicted",   title = gettext("Predicted Value"), type = "number", mi = caseMean)
-    influenceTable$addColumnInfo(name = "residual", title = gettext("Residual"),   type = "number", format = "dp:3", mi = caseMean)
+    influenceTable$addColumnInfo(name = "caseN", title = "Case Number", type = "integer", mi = mi("id"))
+    influenceTable$addColumnInfo(name = "stdResidual", title = gettext("Std. Residual"),   type = "number", format = "dp:3", mi = mi("gen"))
+    influenceTable$addColumnInfo(name = "dependent",   title = options$dependent,          type = depType, mi = if (depType == "number") mi("gen"))
+    influenceTable$addColumnInfo(name = "predicted",   title = gettext("Predicted Value"), type = "number", mi = mi("gen"))
+    influenceTable$addColumnInfo(name = "residual", title = gettext("Residual"),   type = "number", format = "dp:3", mi = mi("gen"))
 
     colNameList  <- c()
     alwaysPresent <- c("caseN", "stdResidual", "dependent", "predicted", "residual")
@@ -835,12 +835,12 @@
             dfbetasTitle <- gettext("DFBETAS:Intercept")
           else
             dfbetasTitle <- gettextf("DFBETAS:%1s", gsub(":", "*", predictor))
-          influenceTable$addColumnInfo(name = dfbetasName, title = dfbetasTitle, type = "number", mi = caseMean)
+          influenceTable$addColumnInfo(name = dfbetasName, title = dfbetasTitle, type = "number", mi = mi("gen"))
         }
       } else {
         colNameList <- c(colNameList, option)
         colTitle    <- tableOptionToColName(option)
-        influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number", mi = caseMean)
+        influenceTable$addColumnInfo(name = option, title = gettext(colTitle), type = "number", mi = mi("gen"))
       }
     }
 

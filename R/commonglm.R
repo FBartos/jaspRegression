@@ -786,7 +786,7 @@
   tableOptionsClicked <- c("cooksDistance", tableOptionsClicked)
 
   if (is.null(jaspResults[["influenceTable"]])) {
-    influenceTable <- createJaspTable(gettext("Influential Cases"), parent = jaspResults, perFitFootnotes = TRUE)
+    influenceTable <- createJaspTable(gettext("Influential Cases"))
     influenceTable$dependOn(c(tableOptions, "dependent", "method", "modelTerms", "interceptTerm",
                               "residualCasewiseDiagnostic", "residualCasewiseDiagnosticType",
                               "residualCasewiseDiagnosticZThreshold",

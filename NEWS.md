@@ -21,7 +21,7 @@
 * Bayesian Linear and Logistic Regression: the g-prior now defaults to g = n (the unit-information prior) instead of g = 3, with a choice between g = n and a supplied value. In Bayesian Linear Regression, the g-prior, hyper-g, hyper-g-Laplace, and hyper-g-n priors now each have their own parameter instead of one shared alpha restricted to (2, 4).
 
 ## Added
-* Linear Regression can capture inputs for multiple-imputation pooling. The [maintainer guide](examples/mi-pooling-maintainers.md) describes the prototype and the nine supported tables.
+* Linear Regression: the option `miPooling` stores what `jaspBase::poolJaspAnalysis()` needs to pool the tables of multiply imputed data sets. The [guide](examples/mi-pooling.md) lists what is pooled.
 * Added a "Descriptives Plots" section to Linear Regression for visualizing predictor–outcome relationships. Continuous predictors on the horizontal axis are shown as scatter plots with regression lines; categorical (or binned continuous) predictors are shown as group-means line plots, with optional "Separate Lines"/"Separate Plots" stratification, configurable scale-predictor grouping (SD or percentile), and error bars (CI or SE).
 * Logistic Regression and Generalized Linear Model (except Firth logistic regression): the Model Summary table now reports the degrees of freedom of the model comparison (the change in model fit, `df`) next to the (Δ)Χ², analogous to df1 in Linear Regression. The existing column is relabelled "Residual df".
 

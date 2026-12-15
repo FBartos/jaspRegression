@@ -29,14 +29,11 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     .linregCheckErrors(dataset, options)
   }
 
-  modelContainer  <- .linregGetModelContainer(jaspResults, position = 1, pooling = ready && isTRUE(options$miPooling))
+  modelContainer  <- .linregGetModelContainer(jaspResults, position = 1)
   model           <- .linregCalcModel(modelContainer, dataset, options, ready)
 
-  if (ready && isTRUE(options$miPooling)) {
-    for (block in model)
-      modelContainer <- registerMiModel(modelContainer, id = paste0("model", block$number - 1L),
-                                        label = block$title, fit = block$fit, weighted = nzchar(options$weights))
-  }
+  for (block in model)
+    registerMiModel(block$title, block$fit)
 
   # these output elements show statistics of all the lm fits
   if (is.null(modelContainer[["summaryTable"]]))
@@ -220,7 +217,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   }
 }
 
-.linregGetModelContainer <- function(jaspResults, position, pooling) {
+.linregGetModelContainer <- function(jaspResults, position) {
   if (is.null(jaspResults[["modelContainer"]])) {
     modelContainer <- createJaspContainer()
     modelContainer$dependOn(c("dependent", "method", "covariates", "factors", "weights", "modelTerms", "steppingMethodCriteriaType",
@@ -229,7 +226,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     modelContainer$position <- position
     jaspResults[["modelContainer"]] <- modelContainer
   }
-  return(miCapture(jaspResults[["modelContainer"]], option = "miPooling", enabled = pooling))
+  return(jaspResults[["modelContainer"]])
 }
 
 .linregCheckPoolingOptions <- function(options, nCases, nComplete) {
@@ -243,9 +240,9 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateSummaryTable <- function(modelContainer, model, options, position) {
   if(options[['dependent']] == "")
-    summaryTable <- createJaspTable(gettext("Model Summary"), parent = modelContainer)
+    summaryTable <- createJaspTable(gettext("Model Summary"))
   else
-    summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]), parent = modelContainer)
+    summaryTable <- createJaspTable(gettextf("Model Summary - %s", options[['dependent']]))
 
   summaryTable$dependOn(c("residualDurbinWatson", "rSquaredChange", "fChange", "modelAICBIC"))
   summaryTable$position <- position
@@ -264,7 +261,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
   if (options$rSquaredChange)
     summaryTable$addColumnInfo(name = "R2c", title = gettextf("R%s Change", "\u00B2"), type = "number", format = "dp:3",
-                               mi = mi("derived", from = "R2", operation = "difference", ref = "previous", first = 0))
+                               mi = mi("derived", operation = "difference", from = "R2"))
   if (options$rSquaredChange || options$fChange) {
     summaryTable$addColumnInfo(name = "Fc", title = gettext("F Change"), type = "number",
                                mi = mi("F", ref = "previous"), visible = options$fChange)
@@ -325,7 +322,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateAnovaTable <- function(modelContainer, model, options, position) {
-  anovaTable <- createJaspTable(gettext("ANOVA"), parent = modelContainer)
+  anovaTable <- createJaspTable(gettext("ANOVA"))
   anovaTable$dependOn(c("modelFit", "vovkSellke"))
   anovaTable$position <- position
   anovaTable$showSpecifiedColumnsOnly <- TRUE
@@ -333,9 +330,9 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   anovaTable$addColumnInfo(name = "model", title = gettext("Model"),          type = "string", combine = TRUE, mi = mi("model"))
   anovaTable$addColumnInfo(name = "cases", title = "",                        type = "string", mi = mi("id"))
   anovaTable$addColumnInfo(name = "SS",    title = gettext("Sum of Squares"), type = "number", mi = mi("gen"))
-  anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer", mi = mi("df"))
+  anovaTable$addColumnInfo(name = "df",    title = gettext("df"),             type = "integer", mi = mi("df1"))
   anovaTable$addColumnInfo(name = "MS",    title = gettext("Mean Square"),    type = "number", mi = mi("gen"))
-  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F", test = "overall"))
+  anovaTable$addColumnInfo(name = "F",     title = gettext("F"),              type = "number", mi = mi("F"))
   anovaTable$addColumnInfo(name = "p",     title = gettext("p"),              type = "pvalue", mi = mi("p"))
 
   if (options[["method"]] == "enter") {
@@ -362,6 +359,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     anovaRes    <- .linregGetAnova(model[[i]]$fit, model[[i]]$predictors)
 
     for (rowType in names(rowTypes)) {
+      anovaTable$mi(tests = switch(rowType, Regression = modelTest(model[[i]]$title), Residual = denominatorDf()))
       anovaTable$addRows(c(anovaRes[[rowType]], list(.isNewGroup = isNewGroup, model = model[[i]]$title, cases = rowTypes[[rowType]])), miKey = rowType)
       isNewGroup <- FALSE
     }
@@ -370,7 +368,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregCreateCoefficientsTable <- function(modelContainer, model, dataset, options, position) {
 
-  coeffTable <- createJaspTable(gettext("Coefficients"), parent = modelContainer)
+  coeffTable <- createJaspTable(gettext("Coefficients"))
   coeffTable$dependOn(c("coefficientEstimate", "coefficientCi", "coefficientCiLevel",
                         "collinearityStatistic", "vovkSellke"))
   coeffTable$position <- position
@@ -389,7 +387,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (options$coefficientCi) {
     overtitle <- gettextf("%.0f%% CI", 100 * options$coefficientCiLevel)
     coeffTable$addColumnInfo(name = "lower", title = gettext("Lower"), type = "number", overtitle = overtitle, mi = mi("lower", level = options$coefficientCiLevel))
-    coeffTable$addColumnInfo(name = "upper", title = gettext("Upper"), type = "number", overtitle = overtitle, mi = mi("upper"))
+    coeffTable$addColumnInfo(name = "upper", title = gettext("Upper"), type = "number", overtitle = overtitle, mi = mi("upper", level = options$coefficientCiLevel))
   }
 
   if (options$collinearityStatistic) {
@@ -605,7 +603,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreatePartialCorrelationsTable <- function(modelContainer, model, dataset, options, position) {
-  partPartialTable <- createJaspTable(gettext("Part And Partial Correlations"), parent = modelContainer)
+  partPartialTable <- createJaspTable(gettext("Part And Partial Correlations"))
   partPartialTable$dependOn("partAndPartialCorrelation")
   partPartialTable$position <- position
 
@@ -638,7 +636,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateCoefficientsCovarianceMatrixTable <- function(modelContainer, model, options, position) {
-  covMatTable <- createJaspTable(gettext("Coefficients Covariance Matrix"), parent = modelContainer)
+  covMatTable <- createJaspTable(gettext("Coefficients Covariance Matrix"))
   covMatTable$dependOn("covarianceMatrix")
   covMatTable$position <- position
 
@@ -671,7 +669,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateCollinearityDiagnosticsTable <- function(modelContainer, model, options, position) {
-  collDiagTable <- createJaspTable(gettext("Collinearity Diagnostics"), parent = modelContainer)
+  collDiagTable <- createJaspTable(gettext("Collinearity Diagnostics"))
   collDiagTable$dependOn("collinearityDiagnostic")
   collDiagTable$position <- position
   collDiagTable$mi(scaledCrossproduct = function(fit) crossprod(.linregGetScaledPredictorMatrix(fit)))
@@ -714,7 +712,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateResidualsTable <- function(modelContainer, finalModel, options, position) {
-  residualsTable <- createJaspTable(gettext("Residuals Statistics"), parent = modelContainer)
+  residualsTable <- createJaspTable(gettext("Residuals Statistics"))
   residualsTable$dependOn("residualStatistic")
   residualsTable$position <- position
 
@@ -921,7 +919,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 }
 
 .linregCreateDescriptivesTable <- function(modelContainer, dataset, options, position) {
-  descriptivesTable <- createJaspTable(gettext("Descriptives"), parent = modelContainer)
+  descriptivesTable <- createJaspTable(gettext("Descriptives"))
   descriptivesTable$dependOn("descriptives")
   descriptivesTable$position <- position
 
@@ -1964,7 +1962,18 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   titles <- titles[!duplicated(names(titles))]
   if (!includeIntercept) titles <- titles[names(titles) != "(Intercept)"]
 
-  list(titles = titles, fields = .miDynamicFieldNames(titles, reserved))
+  list(titles = titles, fields = .linregColumnNames(titles, reserved))
+}
+
+# The titles are the column names, except where a title is already the name of another column, or a name that jaspTable
+# uses for the layout of a row.
+.linregColumnNames <- function(titles, reserved) {
+  reserved <- c(reserved, ".isNewGroup", ".isNewSubGroup", ".rowLevel", ".footnotes")
+  decoded  <- decodeColNames(unname(titles))
+  clashes  <- which(titles %in% reserved | decoded %in% reserved | duplicated(titles) | duplicated(decoded))
+  taken    <- unique(c(reserved, titles[!seq_along(titles) %in% clashes], decoded[!seq_along(titles) %in% clashes]))
+  titles[clashes] <- tail(make.unique(c(taken, paste0("column.", clashes))), length(clashes))
+  titles
 }
 
 .linregAddPredictorsInModelFootnote <- function(jaspTable, modelTerms, modelIndex, covariates, quadraticTerms) {
@@ -1985,7 +1994,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
 .linregAddVovkSellke <- function(jaspTable, wantsVovkSellkeMPR) {
   if (wantsVovkSellkeMPR) {
-    jaspTable$addColumnInfo(name = "vovksellke", title = gettext("VS-MPR"), type = "number")
+    jaspTable$addColumnInfo(name = "vovksellke", title = gettext("VS-MPR"), type = "number", mi = mi("vs"))
     #Haven't I seen the following footnote before?
     jaspTable$addFootnote(symbol = "\u002A", colNames = "vovksellke", message = gettextf("Vovk-Sellke Maximum <em>p</em>-Ratio: Based on the <em>p</em>-value, the maximum
         possible odds in favor of H%1$s over H%2$s equals 1/(-e <em>p</em> log(<em>p</em>)) for <em>p</em> %3$s .37 (Sellke, Bayarri, & Berger, 2001).", "\u2081", "\u2080", "\u2264"))

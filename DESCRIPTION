@@ -22,7 +22,6 @@ Imports:
   jaspDescriptives,
   jaspGraphs,
   jaspTTests,
-  jsonlite,
   lmtest,
   logistf,
   MASS,
@@ -30,15 +29,9 @@ Imports:
   mdscore,
   ppcor,
   purrr,
-  R6,
   Rcpp,
   statmod,
   VGAM
-Suggests:
-  jaspTools (>= 0.21.0),
-  mice (>= 3.19.0),
-  mitml,
-  testthat
 Remotes:
   AlexanderLyNL/bstats,
   jasp-stats/jaspAnova,
@@ -46,6 +39,6 @@ Remotes:
   jasp-stats/jaspDescriptives,
   jasp-stats/jaspGraphs,
   jasp-stats/jaspTTests,
-  jasp-stats/jaspTools
+  vandenman/jaspTools
 LinkingTo:
   Rcpp

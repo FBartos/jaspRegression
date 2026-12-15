@@ -188,3 +188,29 @@ test_that("options and data that cannot be pooled are refused", {
   expect_identical(status(incomplete), "validationError")
   expect_identical(status(incomplete, miPooling = FALSE), "complete")
 })
+
+test_that("part and partial correlations are left out where they have no common definition", {
+  correlations <- function(data, ...) {
+    runs   <- lapply(data, miRegression, dependent = ~ mpg, covariates = ~ wt + hp, factors = ~ cyl, partAndPartialCorrelation = TRUE,
+                     modelTerms = list(list(name = "model0", title = "M0", components = list("wt")), list(name = "model1", title = "M1", components = list("wt", "hp", "cyl"))), ...)
+    pooled <- jaspBase::poolJaspResults(runs, runs[[1L]])
+    expect_null(attr(pooled, "tableErrors"))
+    pooled$modelContainer_partialCorTable
+  }
+  part <- function(data, predictor, sign) {
+    r2 <- function(terms) summary(lm(reformulate(terms, "mpg"), data))$r.squared
+    sign * sqrt(r2(c("wt", "hp", "cyl")) - r2(setdiff(c("wt", "hp", "cyl"), predictor)))
+  }
+
+  pooled <- correlations(miCars)
+  expect_equal(pooled$part[2:3], tanh(c(mean(vapply(miCars, function(data) atanh(part(data, "wt", -1)), 0)), mean(vapply(miCars, function(data) atanh(part(data, "hp", -1)), 0)))))
+  expect_equal(pooled$part[4L], sqrt(mean(vapply(miCars, part, 0, predictor = "cyl", sign = 1)^2))) # a factor has no sign
+
+  # with one value per group of cyl, hp is redundant in one imputation. The model itself cannot be pooled then.
+  redundant <- miCars
+  redundant[[2L]]$hp <- 100 * as.integer(redundant[[2L]]$cyl)
+  expect_error(correlations(redundant), "Imputation 2: .*Each coefficient needs a finite estimate")
+
+  # without an intercept, R-squared is not a squared correlation
+  expect_true(all(is.na(correlations(miCars, interceptTerm = FALSE)$part)))
+})

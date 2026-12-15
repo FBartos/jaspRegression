@@ -609,8 +609,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
 
   partPartialTable$addColumnInfo(name = "model",   title = gettext("Model"),   type = "string", combine = TRUE, mi = mi("model"))
   partPartialTable$addColumnInfo(name = "name",    title = "",                 type = "string", mi = mi("id"))
-  partPartialTable$addColumnInfo(name = "partial", title = gettext("Partial"), type = "number", format = "dp:3", mi = mi("cor"))
-  partPartialTable$addColumnInfo(name = "part",    title = gettext("Part"),    type = "number", format = "dp:3", mi = mi("cor"))
+  partPartialTable$addColumnInfo(name = "partial", title = gettext("Partial"), type = "number", format = "dp:3", mi = mi("cor", family = "partial"))
+  partPartialTable$addColumnInfo(name = "part",    title = gettext("Part"),    type = "number", format = "dp:3", mi = mi("cor", family = "part"))
 
   if (!is.null(model)) {
     .linregAddInterceptNotShownFootnote(partPartialTable, model, options)
@@ -628,6 +628,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     cors <- .linregGetPartAndPartialCorrelation(model[[i]]$fit, model[[i]]$predictors, dataset, options)
 
     for (j in seq_along(cors)) {
+      partPartialTable$mi(unavailableRows = attr(cors[[j]], "miUnavailable"))
       partPartialTable$addRows(c(cors[[j]], list(.isNewGroup = isNewGroup, model = model[[i]]$title)),
                                miKey = names(cors)[j], miScale = attr(cors[[j]], "miScale"))
       isNewGroup <- FALSE
@@ -1552,13 +1553,17 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
       part    = direction * sqrt(sr2),
       partial = direction * sqrt(pr2)
     )
-    if (jaspBase::isCapturingMi()) {
-      droppedDf <- fit$rank - newFit$rank
-      scale <- if (is.na(coefficient)) "magnitude" else "signed"
-      if (droppedDf == 0L) scale <- "redundant"
-      else if (droppedDf < 0L || (scale == "signed" && droppedDf != 1L)) scale <- "ambiguous"
-      attr(cors[[predictor]], "miScale") <- scale
-    }
+    # for pooling over imputations: the correlation of a term without its own coefficient, such as a factor, has no sign
+    droppedDf <- fit$rank - newFit$rank
+    attr(cors[[predictor]], "miScale")       <- if (!predictor %in% names(coefficients(fit))) "magnitude"
+    attr(cors[[predictor]], "miUnavailable") <-
+      if (attr(stats::terms(fit), "intercept") == 0 || length(unique(fit$weights)) > 1L)
+        gettext("Part and partial correlations are pooled only for unweighted models with an intercept.")
+      else if (droppedDf == 0L)
+        gettext("The model without this term is the same model, so the term has no part or partial correlation.")
+      else if (predictor %in% names(coefficients(fit)) && droppedDf != 1L)
+        gettext("This correlation has no sign, because the model without this term lacks several coefficients.")
+      else NA
   }
 
   return(cors)

@@ -54,7 +54,9 @@ Form
 			CIField { name: "ciLevel"; label: qsTr("Interval") }
 			CheckBox
 			{
+				id: ciBootstrap
 				name: "ciBootstrap"
+				enabled: !miPooling.checked
 				label: qsTr("From")
 				childrenOnSameRow: true
 				IntegerField
@@ -72,7 +74,14 @@ Form
 		CheckBox { name: "effectSize";		label: qsTr("Effect size (Fisher's z)")	; info: qsTr("The Fisher transformed effect size with standard error.")	}
 		CheckBox { name: "sampleSize";		label: qsTr("Sample size"); info: qsTr("The number of complete observations for a given pair of variables.") }
 		CheckBox { name: "covariance";		label: qsTr("Covariance"); info: qsTr("The covariance between each pair of variables.")				}
-
+		CheckBox
+		{
+			id: miPooling
+			name: "miPooling"
+			label: qsTr("Multiple-imputation pooling data")
+			info: qsTr("Store the standard errors of the correlations for pooling results across imputed datasets.")
+			enabled: !ciBootstrap.checked
+		}
 
 	}
 

@@ -53,6 +53,8 @@ For example, if the two-sided *p*-value equals .05, the Vovk-Sellke MPR equals 2
     - Cook's distance > 1 : Shows diagnostics for cases where the value of Cook’s distance is larger than x; default is x = 1. 
     - All: Show diagnostics for all cases. 
  
+- **Multiple-imputation pooling data.** Save the inputs needed to pool results across imputed datasets. Use the Enter method without bootstrapping. Run the same analysis and options once on each completed dataset, then supply those results to the pooling runner.
+
 - Performance Diagnostics:
   - Confusion matrix: The confusion matrix indicates how well the model predicts the outcomes. The table is showing actual versus predicted outcomes and can be used to determine the accuracy of the model.
     - Proportions: The table is showing the proportions of actual versus predicted outcomes

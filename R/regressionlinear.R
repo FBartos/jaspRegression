@@ -234,8 +234,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
       isTRUE(options$optimizationSolutionTable) || isTRUE(options$optimizationPlot))
     .quitAnalysis(gettext("Multiple-imputation pooling requires the Enter method and ordinary coefficient estimates. Turn off bootstrapping and the response optimizer."))
 
-  if (!identical(nCases, nComplete))
-    .quitAnalysis(gettext("Multiple-imputation pooling requires complete data for the assigned variables."))
+  .checkCompleteDataForPooling(nCases, nComplete)
 }
 
 .linregCreateSummaryTable <- function(modelContainer, model, options, position) {

@@ -505,8 +505,14 @@
 
 
 .confusionMatAddColInfo <- function(table, levs, type) {
-  table$addColumnInfo(name = "pred0", title = paste0(levs[1]), type = type, overtitle = gettext("Predicted"))
-  table$addColumnInfo(name = "pred1", title = paste0(levs[2]), type = type, overtitle = gettext("Predicted"))
+  table$addColumnInfo(name = "pred0", title = paste0(levs[1]), type = type, overtitle = gettext("Predicted"), mi = mi("gen"))
+  table$addColumnInfo(name = "pred1", title = paste0(levs[2]), type = type, overtitle = gettext("Predicted"), mi = mi("gen"))
+}
+
+# Pooling needs the same cases in every completed data set.
+.checkCompleteDataForPooling <- function(nCases, nComplete) {
+  if (!identical(nCases, nComplete))
+    .quitAnalysis(gettext("Multiple-imputation pooling requires complete data for the assigned variables."))
 }
 
 # Helper functions for the above.

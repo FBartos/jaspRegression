@@ -18,12 +18,16 @@
 RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...) {
   ready <- options$dependent != "" #&& options$weights != ""
   if(ready) {
+    nCases  <- nrow(dataset)
     dataset <- .reglogisticReadData(dataset, options)
+    if (isCapturingMi())
+      .reglogisticCheckPoolingOptions(options, nCases, nrow(dataset))
     options <- .encodeModelTerms(options, dataset)
     .reglogisticCheckErrors(dataset, options)
   }
   # Output tables
   .reglogisticComputeModel(            jaspResults, dataset, options, ready)
+  .reglogisticRegisterModels(          jaspResults)
   .reglogisticModelSummaryTable(       jaspResults, dataset, options, ready)
   .reglogisticEstimatesTable(          jaspResults, dataset, options, ready)
   .reglogisticEstimatesTableBootstrap( jaspResults, dataset, options, ready)
@@ -99,6 +103,20 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
                exitAnalysisIfErrors = TRUE)
 }
 
+.reglogisticCheckPoolingOptions <- function(options, nCases, nComplete) {
+  if (!identical(options$method, "enter") || isTRUE(options$coefficientBootstrap))
+    .quitAnalysis(gettext("Multiple-imputation pooling requires the Enter method and ordinary coefficient estimates. Turn off bootstrapping."))
+
+  .checkCompleteDataForPooling(nCases, nComplete)
+}
+
+# The fitted models, for multiple-imputation pooling
+.reglogisticRegisterModels <- function(jaspResults) {
+  glmObj <- jaspResults[["glmRes"]][["object"]]
+  for (midx in seq_along(glmObj))
+    registerMiModel(paste0("model", midx - 1), glmObj[[midx]], label = gettextf("M%s", intToUtf8(0x2080 + midx - 1, multiple = FALSE)))
+}
+
 # Performance Diagnostics Container
 .reglogisticPerfDiagContainer <- function(jaspResults) {
   if (is.null(jaspResults[["perfDiag"]])) {
@@ -123,14 +141,14 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   modelSummary$position <- 1
   modelSummary$showSpecifiedColumnsOnly <- TRUE
 
-  modelSummary$addColumnInfo(name = "mod", title = gettext("Model"),    type = "string")
+  modelSummary$addColumnInfo(name = "mod", title = gettext("Model"),    type = "string", mi = mi("model"))
   modelSummary$addColumnInfo(name = "dev", title = gettext("Deviance"), type = "number")
-  modelSummary$addColumnInfo(name = "dof", title = gettext("Residual df"), type = "integer")
+  modelSummary$addColumnInfo(name = "dof", title = gettext("Residual df"), type = "integer", mi = mi("gen", pool = "common"))
   modelSummary$addColumnInfo(name = "aic", title = gettext("AIC"),      type = "number", format="dp:3")
   modelSummary$addColumnInfo(name = "bic", title = gettext("BIC"),      type = "number", format="dp:3")
-  modelSummary$addColumnInfo(name = "chi", title = "\u0394\u03A7\u00B2",type = "number", format="dp:3")
-  modelSummary$addColumnInfo(name = "ddf", title = gettext("df"),       type = "integer")
-  modelSummary$addColumnInfo(name = "pvl", title = gettext("p"),        type = "pvalue")
+  modelSummary$addColumnInfo(name = "chi", title = "\u0394\u03A7\u00B2",type = "number", format="dp:3", mi = mi("chisq", ref = "previous"))
+  modelSummary$addColumnInfo(name = "ddf", title = gettext("df"),       type = "integer", mi = mi("df1"))
+  modelSummary$addColumnInfo(name = "pvl", title = gettext("p"),        type = "pvalue", mi = mi("p"))
   modelSummary$addColumnInfo(name = "fad", title = gettextf("McFadden R%s","\u00B2"),    type = "number")
   modelSummary$addColumnInfo(name = "nag", title = gettextf("Nagelkerke R%s","\u00B2"),  type = "number")
   modelSummary$addColumnInfo(name = "tju", title = gettextf("Tjur R%s","\u00B2"),        type = "number")
@@ -160,25 +178,26 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   seTitle    <- tmp[["seTitle"]]
   paramtitle <- tmp[["paramtitle"]]
 
-  estimatesTable$addColumnInfo(name = "model", title = gettext("Model"), type = "string", combine = TRUE)
-  estimatesTable$addColumnInfo(name = "param",   title = paramtitle, type = "string")
-  estimatesTable$addColumnInfo(name = "est",     title = gettext("Estimate"), type = "number", format="dp:3")
-  estimatesTable$addColumnInfo(name = "se",      title = seTitle, type = "number", format="dp:3")
+  ciLink <- if (options$coefficientCiAsOddsRatio) "log" else "identity"
+  estimatesTable$addColumnInfo(name = "model", title = gettext("Model"), type = "string", combine = TRUE, mi = mi("model"))
+  estimatesTable$addColumnInfo(name = "param",   title = paramtitle, type = "string", mi = mi("id"))
+  estimatesTable$addColumnInfo(name = "est",     title = gettext("Estimate"), type = "number", format="dp:3", mi = mi("coef"))
+  estimatesTable$addColumnInfo(name = "se",      title = seTitle, type = "number", format="dp:3", mi = mi("se"))
   if(options$coefficientStandardized)
-    estimatesTable$addColumnInfo(name = "std",   title = gettextf("Standardized%s", "\u207A"), type = "number", format="dp:3")
+    estimatesTable$addColumnInfo(name = "std",   title = gettextf("Standardized%s", "\u207A"), type = "number", format="dp:3", mi = mi("gen"))
   if(options$oddsRatio)
-    estimatesTable$addColumnInfo(name = "or",    title = gettext("Odds Ratio"), type = "number")
-  estimatesTable$addColumnInfo(name = "zval",    title = gettext("z"), type = "number")
-  estimatesTable$addColumnInfo(name = "waldsta", title = gettext("Wald Statistic"), type = "number", overtitle = "Wald Test")
-  estimatesTable$addColumnInfo(name = "walddf",  title = gettext("df"), type = "integer", overtitle = "Wald Test")
-  estimatesTable$addColumnInfo(name = "pval",    title = gettext("p"), type = "pvalue", overtitle = "Wald Test")
+    estimatesTable$addColumnInfo(name = "or",    title = gettext("Odds Ratio"), type = "number", mi = mi("coef", link = "log"))
+  estimatesTable$addColumnInfo(name = "zval",    title = gettext("z"), type = "number", mi = mi("z"))
+  estimatesTable$addColumnInfo(name = "waldsta", title = gettext("Wald Statistic"), type = "number", overtitle = "Wald Test", mi = mi("wald"))
+  estimatesTable$addColumnInfo(name = "walddf",  title = gettext("df"), type = "integer", overtitle = "Wald Test", mi = mi("gen", pool = "common"))
+  estimatesTable$addColumnInfo(name = "pval",    title = gettext("p"), type = "pvalue", overtitle = "Wald Test", mi = mi("p"))
 
   if(options$vovkSellke)
     .reglogisticVovkSellke(estimatesTable, options)
 
   if(options$coefficientCi) {
-    estimatesTable$addColumnInfo(name = "cilo", title = gettext("Lower bound"), type = "number", format="dp:3", overtitle = ciTitle)
-    estimatesTable$addColumnInfo(name = "ciup", title = gettext("Upper bound"), type = "number", format="dp:3", overtitle = ciTitle)
+    estimatesTable$addColumnInfo(name = "cilo", title = gettext("Lower bound"), type = "number", format="dp:3", overtitle = ciTitle, mi = mi("lower", level = options$coefficientCiLevel, link = ciLink))
+    estimatesTable$addColumnInfo(name = "ciup", title = gettext("Upper bound"), type = "number", format="dp:3", overtitle = ciTitle, mi = mi("upper", level = options$coefficientCiLevel, link = ciLink))
   }
 
   if (options$coefficientStandardized)
@@ -253,7 +272,7 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   multicolliTable$position <- 4
   multicolliTable$showSpecifiedColumnsOnly <- TRUE
 
-  multicolliTable$addColumnInfo(name = "var", title = "", type = "string")
+  multicolliTable$addColumnInfo(name = "var", title = "", type = "string", mi = mi("id"))
 
   if (ready) {
     glmObj <- jaspResults[["glmRes"]][["object"]]
@@ -282,15 +301,15 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   factorDescriptives$showSpecifiedColumnsOnly <- TRUE
   if (length(options$factors) == 0)
     factorDescriptives$addColumnInfo(name = "Factor", title = gettext("Factor"),
-                                     type = "string")
+                                     type = "string", mi = mi("id"))
   else {
     for (variable in options$factors) {
       name <- paste("__", variable, sep = "")  # distinguish it in case it's "N"
       factorDescriptives$addColumnInfo(name = name, type = "string",
-                                       title = variable, combine = TRUE)
+                                       title = variable, combine = TRUE, mi = mi("id"))
     }
   }
-  factorDescriptives$addColumnInfo(name = "N", title=gettext("N"), type = "integer")
+  factorDescriptives$addColumnInfo(name = "N", title=gettext("N"), type = "integer", mi = mi("gen"))
 
   jaspResults[["factorDescriptives"]] <- factorDescriptives
 
@@ -311,7 +330,7 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   confusionMatrix$position <- 7
   confusionMatrix$showSpecifiedColumnsOnly <- TRUE
 
-  confusionMatrix$addColumnInfo(name = "obs", title = gettext("Observed"), type = "string")
+  confusionMatrix$addColumnInfo(name = "obs", title = gettext("Observed"), type = "string", mi = mi("id"))
   if (ready) {
     # Compute/Get Model
     glmObj <- jaspResults[["glmRes"]][["object"]]
@@ -327,7 +346,7 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   }
 
   .confusionMatAddColInfo(confusionMatrix, levs, "integer")
-  confusionMatrix$addColumnInfo(name = "perCorrect", title = gettextf("%% Correct"), type = "number")
+  confusionMatrix$addColumnInfo(name = "perCorrect", title = gettextf("%% Correct"), type = "number", mi = mi("gen"))
 
   container[["confusionMatrix"]] <- confusionMatrix
 
@@ -350,8 +369,8 @@ RegressionLogisticInternal <- function(jaspResults, dataset = NULL, options, ...
   performanceMetrics$position <- 8
   performanceMetrics$showSpecifiedColumnsOnly <- TRUE
 
-  performanceMetrics$addColumnInfo(name = "met", title = "", type = "string")
-  performanceMetrics$addColumnInfo(name = "val", title = gettext("Value"), type = "number")
+  performanceMetrics$addColumnInfo(name = "met", title = "", type = "string", mi = mi("id"))
+  performanceMetrics$addColumnInfo(name = "val", title = gettext("Value"), type = "number", mi = mi("gen"))
 
   container[["performanceMetrics"]] <- performanceMetrics
 

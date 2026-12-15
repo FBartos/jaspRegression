@@ -64,6 +64,7 @@
 #' @param variables, Variables for which to compute the correlation coefficient.
 #' @param vovkSellke, Shows the maximum ratio of the likelihood of the obtained p value under H1 vs the likelihood of the obtained p value under H0. For example, if the two-sided p-value equals .05, the Vovk-Sellke MPR equals 2.46, indicating that this p-value is at most 2.46 times more likely to occur under H1 than under H0.
 #'    Defaults to \code{FALSE}.
+#' @param miPooling, Store the standard errors of the correlations for pooling results across imputed datasets. Defaults to \code{FALSE}.
 Correlation <- function(
           data = NULL,
           version = "1",
@@ -104,7 +105,8 @@ Correlation <- function(
           significanceReport = TRUE,
           spearman = FALSE,
           variables = list(types = list(), value = list()),
-          vovkSellke = FALSE) {
+          vovkSellke = FALSE,
+          miPooling = FALSE) {
 
    options <- mget(names(formals(sys.function())), envir = environment(), inherits = FALSE)
    options[["data"]] <- NULL

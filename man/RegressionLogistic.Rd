@@ -70,10 +70,13 @@ RegressionLogistic(
   specificity = FALSE,
   squaredPearsonResidualVsFittedPlot = FALSE,
   vovkSellke = FALSE,
-  weights = list(types = list(), value = "")
+  weights = list(types = list(), value = ""),
+  miPooling = FALSE
 )
 }
 \arguments{
+\item{miPooling}{Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.}
+
 \item{accuracy, }{How often the model's prediction match the actual outcomes.
 Defaults to \code{FALSE}.}
 

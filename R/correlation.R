@@ -19,7 +19,10 @@ CorrelationInternal <- function(jaspResults, dataset, options){
   ready <- length(options$variables) >= 2
 
   if (ready) {
+    nCases  <- nrow(dataset)
     dataset <- .corrReadData(dataset, options)
+    if (isCapturingMi())
+      .corrCheckPoolingOptions(dataset, options, nCases)
     .hasErrors(dataset, type = c("infinity", "variance", "observations"),
                observations.amount = "< 3",
                observations.target = options$variables,
@@ -33,6 +36,43 @@ CorrelationInternal <- function(jaspResults, dataset, options){
   .corrHeatmap(jaspResults, options, corrResults, ready)
 
   return()
+}
+
+.corrCheckPoolingOptions <- function(dataset, options, nCases) {
+  if (isTRUE(options$ci) && isTRUE(options$ciBootstrap))
+    .quitAnalysis(gettext("Multiple-imputation pooling calculates confidence intervals from standard errors. Turn off bootstrapping."))
+
+  .checkCompleteDataForPooling(nCases, sum(complete.cases(dataset)))
+}
+
+# The multiple-imputation roles of the columns about one correlation. The correlations are pooled as Fisher's z.
+.corrPoolingRoles <- function(test, options, family = test) {
+
+  isPartial <- length(options$partialOutVariables) > 0
+  hasSE     <- !isPartial || test == "pearson"
+  reason    <- if (!hasSE)                                gettext("Nonparametric partial correlations have no standard error, which pooling their tests requires.")
+               else if (options$alternative != "twoSided") gettext("One-sided tests and confidence intervals are not pooled.")
+  inference <- function(..., reason) if (is.null(reason)) mi(..., family = family) else mi("unavailable", reason = reason)
+  ciReason  <- if (is.null(reason) && isPartial) gettext("Confidence intervals for partial correlations are not available.") else reason
+
+  list(
+    estimate       = mi("cor", family = family),
+    p.value        = inference("p",  reason = reason),
+    vsmpr          = inference("vs", reason = reason),
+    lower.ci       = inference("lower", level = options$ciLevel, link = "fisherZ", reason = ciReason),
+    upper.ci       = inference("upper", level = options$ciLevel, link = "fisherZ", reason = ciReason),
+    effect.size    = if (hasSE) mi("coef", family = family) else mi("gen"),
+    # the standard error of Fisher's z, but for Kendall's tau that of tau itself
+    se.effect.size = if (hasSE) mi("se", family = family, link = if (test == "kendall") "fisherZ" else "identity")
+  )
+}
+
+# Pooling needs the standard errors, and the p-values for flagging, also if the table does not show them.
+.corrAddHiddenPoolingColumns <- function(mainTable, options, name, roles) {
+  if (!options$effectSize)
+    mainTable$addColumnInfo(name = sprintf(name, "se.effect.size"), mi = roles$se.effect.size, visible = FALSE)
+  if (options$significanceFlagged && !options$significanceReport)
+    mainTable$addColumnInfo(name = sprintf(name, "p.value"), mi = roles$p.value, visible = FALSE)
 }
 
 .corrGetTests <- function(options){
@@ -145,7 +185,10 @@ CorrelationInternal <- function(jaspResults, dataset, options){
     additionToFlagSignificant <- ""
   }
   if(options[['significanceFlagged']]) mainTable$addFootnote(message = gettextf("p < .05, ** p < .01, *** p < .001%s",
-                                                                           additionToFlagSignificant), symbol = "*")
+                                                                           additionToFlagSignificant), symbol = "*", mi = FALSE)
+  mainTable$mi(stars = options[['significanceFlagged']])
+  if(options[['significanceFlagged']] && (options[['alternative']] != "twoSided" || length(options$partialOutVariables) > 0))
+    mainTable$mi(note = gettext("Correlations without a pooled p-value are not flagged."))
 
   if(length(options$partialOutVariables) > 0){
     message <- gettextf("Conditioned on variables: %s.", paste(options$partialOutVariables, collapse = ", "))
@@ -172,9 +215,9 @@ CorrelationInternal <- function(jaspResults, dataset, options){
   pairs <- combn(.v(variables), 2, simplify = FALSE)
   pairTitles <- combn(variables, 2, simplify = FALSE)
 
-  mainTable$addColumnInfo(name = "variable1", title = "", type = "string")
+  mainTable$addColumnInfo(name = "variable1", title = "", type = "string", mi = mi("id"))
   mainTable$addColumnInfo(name = "separator", title = "", type = "separator")
-  mainTable$addColumnInfo(name = "variable2", title = "", type = "string")
+  mainTable$addColumnInfo(name = "variable2", title = "", type = "string", mi = mi("id"))
 
   mainTable[['variable1']] <- sapply(pairTitles, function(x) x[[1]])
   mainTable[['separator']] <- rep("-", length(pairTitles))
@@ -194,7 +237,7 @@ CorrelationInternal <- function(jaspResults, dataset, options){
   nTests <- sum(unlist(options[tests]))
   testNames <- c(pearson=gettext("Pearson"), spearman=gettext("Spearman"), kendall=gettext("Kendall"))
 
-  if(options$sampleSize) mainTable$addColumnInfo(name = "sample.size", title = "n", type = "integer")
+  if(options$sampleSize) mainTable$addColumnInfo(name = "sample.size", title = "n", type = "integer", mi = mi("gen", pool = "common"))
 
   for(test in tests){
     if(options[[test]]){
@@ -204,13 +247,16 @@ CorrelationInternal <- function(jaspResults, dataset, options){
         overtitle <- NULL
       }
 
-      mainTable$addColumnInfo(  name = paste0(test, "_estimate"),       title = .corrTitlerer(test, nTests),                                        type = "number", overtitle = overtitle)
+      roles <- .corrPoolingRoles(test, options)
+      .corrAddHiddenPoolingColumns(mainTable, options, paste0(test, "_%s"), roles)
+
+      mainTable$addColumnInfo(  name = paste0(test, "_estimate"),       title = .corrTitlerer(test, nTests),                                        type = "number", overtitle = overtitle, mi = roles$estimate)
 
       if(options$significanceReport)
-        mainTable$addColumnInfo(name = paste0(test, "_p.value"), title = gettext("p"), type = "pvalue", overtitle = overtitle)
+        mainTable$addColumnInfo(name = paste0(test, "_p.value"), title = gettext("p"), type = "pvalue", overtitle = overtitle, mi = roles$p.value)
 
       if(options$vovkSellke){
-        mainTable$addColumnInfo(name = paste0(test, "_vsmpr"), title = gettext("VS-MPR"), type = "number", overtitle = overtitle)
+        mainTable$addColumnInfo(name = paste0(test, "_vsmpr"), title = gettext("VS-MPR"), type = "number", overtitle = overtitle, mi = roles$vsmpr)
 
         mainTable$addFootnote(message = .corrGetTexts()$footnotes$VSMPR, symbol = "\u2020", colNames = paste0(test, "_vsmpr"))
         mainTable$addCitation(.corrGetTexts()$references$Sellke_etal_2001)
@@ -219,21 +265,21 @@ CorrelationInternal <- function(jaspResults, dataset, options){
       if(options$ci){
         mainTable$addColumnInfo(name = paste0(test, "_lower.ci"),
                                 title = gettextf("Lower %s%% CI", 100*options$ciLevel), type = "number",
-                                overtitle = overtitle)
+                                overtitle = overtitle, mi = roles$lower.ci)
         mainTable$addColumnInfo(name = paste0(test, "_upper.ci"),
                                 title = gettextf("Upper %s%% CI", 100*options$ciLevel), type = "number",
-                                overtitle = overtitle)
+                                overtitle = overtitle, mi = roles$upper.ci)
       }
 
       if(options$effectSize){
-        mainTable$addColumnInfo(name = paste0(test, "_effect.size"),    title = gettext("Effect size (Fisher's z)"),                                type = "number", overtitle = overtitle)
-        mainTable$addColumnInfo(name = paste0(test, "_se.effect.size"), title = gettext("SE Effect size"),                                          type = "number", overtitle = overtitle)
+        mainTable$addColumnInfo(name = paste0(test, "_effect.size"),    title = gettext("Effect size (Fisher's z)"),                                type = "number", overtitle = overtitle, mi = roles$effect.size)
+        mainTable$addColumnInfo(name = paste0(test, "_se.effect.size"), title = gettext("SE Effect size"),                                          type = "number", overtitle = overtitle, mi = roles$se.effect.size)
       }
     }
   }
 
   if(options$covariance){
-    mainTable$addColumnInfo(name = "covariance", title = gettext("Covariance"), type = "number")
+    mainTable$addColumnInfo(name = "covariance", title = gettext("Covariance"), type = "number", mi = mi("gen"))
   }
 }
 
@@ -251,7 +297,7 @@ CorrelationInternal <- function(jaspResults, dataset, options){
   mainTable$transpose <- TRUE
   mainTable$transposeWithOvertitle <- FALSE
 
-  mainTable$addColumnInfo(name = "var1", title = "", type = "string", combine = FALSE, overtitle = gettext("Variable"))
+  mainTable$addColumnInfo(name = "var1", title = "", type = "string", combine = FALSE, overtitle = gettext("Variable"), mi = mi("id"))
 
   whichtests <- c(options$pearson, options$spearman, options$kendallsTauB)
 
@@ -264,7 +310,7 @@ CorrelationInternal <- function(jaspResults, dataset, options){
 
     if(options$sampleSize) {
       mainTable$addColumnInfo(name = paste(variables[vi], "sample.size", sep = "_"), title = "n",
-                              type = "integer", overtitle = overtitle)
+                              type = "integer", overtitle = overtitle, mi = mi("gen", pool = "common"))
     }
 
     for(ti in seq_along(tests)){
@@ -273,7 +319,7 @@ CorrelationInternal <- function(jaspResults, dataset, options){
 
     if(options$covariance) {
       mainTable$addColumnInfo(name = paste(variables[vi], "covariance", sep = "_"), gettextf("Covariance"),
-                              type = "number", overtitle = overtitle)
+                              type = "number", overtitle = overtitle, mi = mi("gen"))
     }
 
     mainTable$setRowName(vi, .v(variables[vi]))
@@ -283,15 +329,16 @@ CorrelationInternal <- function(jaspResults, dataset, options){
 .corrInitCorrelationTableRowAsColumn <- function(mainTable, options, var, coeff, test, overtitle){
   vvar <- .v(var)
   name <- paste(vvar, test, "%s", sep = "_")
+  roles <- .corrPoolingRoles(test, options, family = paste(vvar, test, sep = "_")) # one family per column
 
-  mainTable$addColumnInfo(name = sprintf(name, "estimate"),        title = coeff,                                                               type = "number", overtitle = overtitle)
-
+  .corrAddHiddenPoolingColumns(mainTable, options, name, roles)
+  mainTable$addColumnInfo(name = sprintf(name, "estimate"),        title = coeff,                                                               type = "number", overtitle = overtitle, mi = roles$estimate)
 
   if(options$significanceReport)
-    mainTable$addColumnInfo(name = sprintf(name, "p.value"), title = gettext("p-value"), type = "pvalue", overtitle = overtitle)
+    mainTable$addColumnInfo(name = sprintf(name, "p.value"), title = gettext("p-value"), type = "pvalue", overtitle = overtitle, mi = roles$p.value)
 
   if(options$vovkSellke){
-    mainTable$addColumnInfo(name = sprintf(name, "vsmpr"), title = gettext("VS-MPR"), type = "number", overtitle = overtitle)
+    mainTable$addColumnInfo(name = sprintf(name, "vsmpr"), title = gettext("VS-MPR"), type = "number", overtitle = overtitle, mi = roles$vsmpr)
 
     mainTable$addFootnote(colNames = sprintf(name, "vsmpr"), symbol = "\u2020",
                           message = .corrGetTexts()$footnotes$VSMPR)
@@ -302,15 +349,15 @@ CorrelationInternal <- function(jaspResults, dataset, options){
   if(options$ci){
     mainTable$addColumnInfo(name = sprintf(name, "lower.ci"),
                             title = gettextf("Lower %s%% CI", 100*options$ciLevel),
-                            type = "number", overtitle = overtitle)
+                            type = "number", overtitle = overtitle, mi = roles$lower.ci)
     mainTable$addColumnInfo(name = sprintf(name, "upper.ci"),
                             title = gettextf("Upper %s%% CI", 100*options$ciLevel),
-                            type = "number", overtitle = overtitle)
+                            type = "number", overtitle = overtitle, mi = roles$upper.ci)
   }
 
   if(options$effectSize){
-    mainTable$addColumnInfo(name = sprintf(name, "effect.size"),    title = gettextf("Effect size (Fisher's z)"), type = "number", overtitle = overtitle)
-    mainTable$addColumnInfo(name = sprintf(name, "se.effect.size"), title = gettext("SE Effect size"),            type = "number", overtitle = overtitle)
+    mainTable$addColumnInfo(name = sprintf(name, "effect.size"),    title = gettextf("Effect size (Fisher's z)"), type = "number", overtitle = overtitle, mi = roles$effect.size)
+    mainTable$addColumnInfo(name = sprintf(name, "se.effect.size"), title = gettext("SE Effect size"),            type = "number", overtitle = overtitle, mi = roles$se.effect.size)
   }
 }
 
@@ -606,9 +653,12 @@ CorrelationInternal <- function(jaspResults, dataset, options){
 
 }
 
+.corrNoShapiroPooling <- function() gettext("The Shapiro-Wilk test has no pooling rule.")
+
 .corrMultivariateShapiro <- function(assumptionsContainer, dataset, options, ready, corrResults){
   shapiroTable <- createJaspTable(title = gettext("Shapiro-Wilk Test for Multivariate Normality"))
   shapiroTable$dependOn("assumptionCheckMultivariateShapiro")
+  shapiroTable$mi(unavailable = .corrNoShapiroPooling())
   shapiroTable$position <- 1
   shapiroTable$showSpecifiedColumnsOnly <- TRUE
 
@@ -629,7 +679,7 @@ CorrelationInternal <- function(jaspResults, dataset, options){
       if (!is.null(shapiroErrors))shapiroTable$setError(shapiroErrors)
     }
   } else{
-    shapiroTable$addColumnInfo(name = "vars", title = gettext("Variables"),    type = "string")
+    shapiroTable$addColumnInfo(name = "vars", title = gettext("Variables"),    type = "string", mi = mi("id"))
     shapiroTable$addColumnInfo(name = "W",    title = gettext("Shapiro-Wilk"), type = "number")
     shapiroTable$addColumnInfo(name = "p",    title = gettext("p"),            type = "pvalue")
 
@@ -670,12 +720,13 @@ CorrelationInternal <- function(jaspResults, dataset, options){
 .corrPairwiseShapiro <- function(assumptionsContainer, dataset, options, ready, corrResults){
   shapiroTable <- createJaspTable(title = gettext("Shapiro-Wilk Test for Bivariate Normality"))
   shapiroTable$dependOn(c("assumptionCheckPairwiseShapiro", "naAction"))
+  shapiroTable$mi(unavailable = .corrNoShapiroPooling())
   shapiroTable$position <- 2
   shapiroTable$showSpecifiedColumnsOnly <- TRUE
 
-  shapiroTable$addColumnInfo(name = "var1",      title = "",                      type = "string")
+  shapiroTable$addColumnInfo(name = "var1",      title = "",                      type = "string", mi = mi("id"))
   shapiroTable$addColumnInfo(name = "separator", title = "",                      type = "separator")
-  shapiroTable$addColumnInfo(name = "var2",      title = "",                      type = "string")
+  shapiroTable$addColumnInfo(name = "var2",      title = "",                      type = "string", mi = mi("id"))
   shapiroTable$addColumnInfo(name = "W",         title = gettext("Shapiro-Wilk"), type = "number")
   shapiroTable$addColumnInfo(name = "p",         title = gettext("p"),            type = "pvalue")
 

@@ -44,6 +44,7 @@ The Correlation analysis allows estimation of the population correlation, as wel
 - Effect size (Fisher's z): The Fisher transformed effect size with standard error. 
 - Sample size: The number of complete observations for a given pair of variables.
 - Covariance: The covariance between each pair of variables. 
+- **Multiple-imputation pooling data.** Save the inputs needed to pool results across imputed datasets. Leave bootstrapping off. Use the two-sided alternative: one-sided tests and confidence intervals are not pooled. Run the same analysis and options once on each completed dataset, then supply those results to the pooling runner.
 
 #### Plots
 - Scatter plots: Displays scatter plots for all variable pairs. In a matrix format, these are placed above the diagonal. For partial correlations, plots show the relationship between variables $X$ and $Y$ after removing the effects of control variables $Z_1, Z_2, ..., Z_n$, as specified in the input menu. In that case, axes of each plot depict the residuals from regressing $X$ and $Y$ on $Z_1, Z_2, ..., Z_n$.

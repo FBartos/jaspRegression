@@ -26,12 +26,16 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
   }
 
   if (ready) {
+    nCases  <- nrow(dataset)
     dataset <- .glmReadData(dataset, options)
+    if (isCapturingMi())
+      .glmCheckPoolingOptions(options, nCases, nrow(dataset))
     .glmCheckDataErrors(dataset, options)
   }
 
   #output tables
   .glmModelSummaryTable(jaspResults, dataset, options, ready, position = 1)
+  if (ready) .glmRegisterModels(jaspResults)
   .glmModelFitTable(    jaspResults, dataset, options, ready, position = 2)
   .glmEstimatesTable(   jaspResults, dataset, options, ready, position = 3)
   if (options$family == "other") return()
@@ -50,6 +54,50 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
 
 
   return()
+}
+
+.glmCheckPoolingOptions <- function(options, nCases, nComplete) {
+  if (options[["family"]] == "other" && options[["otherGlmModel"]] == "firthLogistic")
+    .quitAnalysis(gettext("Multiple-imputation pooling is not available for Firth logistic regression. Its tests and confidence intervals are based on the penalized likelihood instead of standard errors."))
+
+  .checkCompleteDataForPooling(nCases, nComplete)
+}
+
+# The fitted models, for multiple-imputation pooling
+.glmRegisterModels <- function(jaspResults) {
+  glmModels <- jaspResults[["glmModels"]][["object"]]
+  registerMiModel("null", glmModels[["nullModel"]], label = "H\u2080")
+  registerMiModel("full", glmModels[["fullModel"]], label = "H\u2081")
+}
+
+# jaspBase pools lm and glm fits. These methods add the multinomial and ordinal models.
+#' @export
+miModelSummary.vglm <- function(fit) {
+  list(
+    coefficients = VGAM::coef(fit),
+    covariance   = VGAM::vcov(fit),
+    df           = Inf, # z inference
+    n            = VGAM::nobs(fit),
+    levels       = c(fit@xlevels, list(outcome = colnames(fit@y))),
+    poolsR2      = FALSE
+  )
+}
+
+# The terms of the null model are always terms of the full model.
+#' @export
+miModelComparison.vglm <- function(fit, reference = NULL) {
+  if (is.null(reference))
+    stop("Supply the reference of a multinomial or ordinal model.", domain = NA)
+
+  terms <- names(VGAM::coef(fit))
+  zero  <- setdiff(terms, names(VGAM::coef(reference)))
+  df    <- VGAM::df.residual(reference) - VGAM::df.residual(fit)
+  list(
+    coefficients    = if (length(zero) == df) zero else character(), # an interaction without its main effects can be coded differently
+    df              = df,
+    logLik          = as.numeric(VGAM::logLik(fit)),
+    referenceLogLik = as.numeric(VGAM::logLik(reference))
+  )
 }
 
 # Function to read data
@@ -176,16 +224,16 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
   modelSummary$position <- position
   modelSummary$showSpecifiedColumnsOnly <- TRUE
 
-  modelSummary$addColumnInfo(name = "mod", title = gettext("Model"),    type = "string")
+  modelSummary$addColumnInfo(name = "mod", title = gettext("Model"),    type = "string", mi = mi("model"))
   modelSummary$addColumnInfo(name = "dev", title = gettext("Deviance"), type = "number")
-  modelSummary$addColumnInfo(name = "dof", title = gettext("Residual df"), type = "integer")
+  modelSummary$addColumnInfo(name = "dof", title = gettext("Residual df"), type = "integer", mi = mi("gen", pool = "common"))
   modelSummary$addColumnInfo(name = "aic", title = gettext("AIC"),      type = "number")
   modelSummary$addColumnInfo(name = "bic", title = gettext("BIC"),      type = "number")
-  modelSummary$addColumnInfo(name = "chi", title = if (.glmUsesFTest(options)) gettext("F") else "\u03A7\u00B2", type = "number")
+  modelSummary$addColumnInfo(name = "chi", title = if (.glmUsesFTest(options)) gettext("F") else "\u03A7\u00B2", type = "number", mi = mi(if (.glmUsesFTest(options)) "F" else "chisq", ref = "previous"))
   # the Firth model comparison needs a separate overhaul, so its df is not reported (yet)
   if (!(options[["family"]] == "other" && options[["otherGlmModel"]] == "firthLogistic"))
-    modelSummary$addColumnInfo(name = "ddf", title = gettext("df"),     type = "integer")
-  modelSummary$addColumnInfo(name = "pvl", title = gettext("p"),        type = "pvalue")
+    modelSummary$addColumnInfo(name = "ddf", title = gettext("df"),     type = "integer", mi = mi("df1"))
+  modelSummary$addColumnInfo(name = "pvl", title = gettext("p"),        type = "pvalue", mi = mi("p"))
 
   jaspResults[["modelSummary"]] <- modelSummary
   .glmModelSummaryTableFill(jaspResults, dataset, options, ready)
@@ -215,7 +263,7 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
     if (.glmUsesFTest(options)) {
       testType <- "F"
       pvalName <- "Pr(>F)"
-      jaspResults[["modelSummary"]]$addFootnote(gettextf("The F-test uses df and the residual df of %s as its degrees of freedom.", "H₁"))
+      jaspResults[["modelSummary"]]$addFootnote(gettextf("The F-test uses df and the residual df of %s as its degrees of freedom.", "H₁"), mi = FALSE)
     } else {
       testType <- "Chisq"
       pvalName <- "Pr(>Chi)"
@@ -310,10 +358,11 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
 
   modelFitTable$position <- position
   modelFitTable$showSpecifiedColumnsOnly <- TRUE
+  modelFitTable$mi(unavailable = gettext("A goodness-of-fit test compares the model with the saturated model, which has no coefficients that can be pooled."))
 
-  modelFitTable$addColumnInfo(name = "gofType",   title = "",                    type = "string")
+  modelFitTable$addColumnInfo(name = "gofType",   title = "",                    type = "string", mi = mi("id"))
   modelFitTable$addColumnInfo(name = "gof",       title = gettext("Statistic"),  type = "number")
-  modelFitTable$addColumnInfo(name = "dof",       title = gettext("df"),         type = "integer")
+  modelFitTable$addColumnInfo(name = "dof",       title = gettext("df"),         type = "integer", mi = mi("gen", pool = "common"))
   modelFitTable$addColumnInfo(name = "pval",      title = gettext("p"),          type = "pvalue")
 
   jaspResults[["modelFitTable"]] <- modelFitTable
@@ -388,19 +437,21 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
   if (options["otherGlmModel"] == "firthLogistic")
     testStat <- "\u03A7\u00B2"
 
-  estimatesTable$addColumnInfo(name = "param",    title = "", type = "string")
-  estimatesTable$addColumnInfo(name = "est",      title = gettext("Estimate"), type = "number")
-  estimatesTable$addColumnInfo(name = "se",       title = gettext("Standard Error"), type = "number")
-  estimatesTable$addColumnInfo(name = "testStat", title = gettext(testStat), type = "number")
-  estimatesTable$addColumnInfo(name = "pval",     title = gettext("p"), type = "pvalue")
+  estimatesTable$addColumnInfo(name = "param",    title = "", type = "string", mi = mi("id"))
+  estimatesTable$addColumnInfo(name = "est",      title = gettext("Estimate"), type = "number", mi = mi("coef"))
+  estimatesTable$addColumnInfo(name = "se",       title = gettext("Standard Error"), type = "number", mi = mi("se"))
+  estimatesTable$addColumnInfo(name = "testStat", title = gettext(testStat), type = "number", mi = mi(testStat))
+  estimatesTable$addColumnInfo(name = "pval",     title = gettext("p"), type = "pvalue", mi = mi("p"))
 
   if (options[["coefficientCi"]]) {
     ciPercentage <- options[["coefficientCiLevel"]] * 100
     if (floor(ciPercentage) == ciPercentage)
       ciPercentage <- as.integer(ciPercentage)
     ciTitle <- paste(ciPercentage, " % ", "Confidence Interval",sep = "")
-    estimatesTable$addColumnInfo(name = "ciLow",    title = gettext("Lower Bound"), type = "number", overtitle = ciTitle)
-    estimatesTable$addColumnInfo(name = "ciUpp",    title = gettext("Upper Bound"), type = "number", overtitle = ciTitle)
+    estimatesTable$addColumnInfo(name = "ciLow",    title = gettext("Lower Bound"), type = "number", overtitle = ciTitle, mi = mi("lower", level = options[["coefficientCiLevel"]]))
+    estimatesTable$addColumnInfo(name = "ciUpp",    title = gettext("Upper Bound"), type = "number", overtitle = ciTitle, mi = mi("upper", level = options[["coefficientCiLevel"]]))
+    if (options[["family"]] != "other")
+      estimatesTable$mi(note = gettext("The pooled confidence intervals are based on the standard errors. Those of a single data set are based on the profile likelihood."))
   }
 
   jaspResults[["estimatesTable"]] <- estimatesTable
@@ -442,6 +493,7 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
   colnames(modelSummary) <- c('est', 'se', 'testStat', 'pval')
   colnames(coefCiSummary) <- c('ciLow', 'ciUpp')
   estimatesTableData <- cbind(paramDf, modelSummary, coefCiSummary)
+  jaspResults[["estimatesTable"]]$mi(df = miModel("full"))
   jaspResults[["estimatesTable"]]$setData(estimatesTableData)
 
   if (options[["family"]] == "bernoulli" || (options[["family"]] == "other" && options[["otherGlmModel"]] == "firthLogistic")) {
@@ -840,6 +892,7 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
   outlierTable$dependOn(optionsFromObject   = jaspResults[["modelSummary"]],
                         options             = c(optionName, optionTopN, "seed", "setSeed"))
   outlierTable$showSpecifiedColumnsOnly <- TRUE
+  outlierTable$mi(unavailable = gettext("The largest residuals can belong to other cases in every imputation. The table of influential cases pools the residuals of all cases."))
 
   outlierTable$addColumnInfo(name = "caseN",      title = gettext("Case Number"), type = "integer")
   outlierTable$addColumnInfo(name = "residScore", title = gettext("Residual"),    type = "number")
@@ -896,7 +949,7 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
   }
 
 
-  jaspResults[["diagnosticsContainer"]][["multicolliTable"]]$addColumnInfo(name = "var", title = "", type = "string")
+  jaspResults[["diagnosticsContainer"]][["multicolliTable"]]$addColumnInfo(name = "var", title = "", type = "string", mi = mi("id"))
 
   if (is.null(jaspResults[["glmModels"]]))
     return()
@@ -1009,23 +1062,27 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
 
   for (variable in unlist(options[["marginalMeansVars"]])) {
     if (variable %in% options[["covariates"]])
-      emmSummary$addColumnInfo(name = variable, title = variable, type = "number")
+      emmSummary$addColumnInfo(name = variable, title = variable, type = "number", mi = mi("gen")) # depends on the mean and SD of the data set
     else
-      emmSummary$addColumnInfo(name = variable, title = variable, type = "string")
+      emmSummary$addColumnInfo(name = variable, title = variable, type = "string", mi = mi("id"))
 
   }
 
-  emmSummary$addColumnInfo(name = "estimate", title = gettext("Estimate"), type = "number")
-  emmSummary$addColumnInfo(name = "se",       title = gettext("SE"),       type = "number")
+  # the table has the standard error of the delta method on the response scale
+  emmLink <- if (options[["marginalMeansResponse"]]) options[["link"]] else "identity"
+  emmSummary$mi(rowOrder = TRUE, null = options[["marginalMeansComparisonWith"]])
+
+  emmSummary$addColumnInfo(name = "estimate", title = gettext("Estimate"), type = "number", mi = mi("coef", link = emmLink))
+  emmSummary$addColumnInfo(name = "se",       title = gettext("SE"),       type = "number", mi = mi("se", link = emmLink))
 
   if (options[["marginalMeansCi"]]) {
-    emmSummary$addColumnInfo(name = "lowerCI",  title = gettext("Lower"),    type = "number", overtitle = gettextf("%s%% CI", 100 * options[["marginalMeansCiWidth"]]))
-    emmSummary$addColumnInfo(name = "upperCI",  title = gettext("Upper"),    type = "number", overtitle = gettextf("%s%% CI", 100 * options[["marginalMeansCiWidth"]]))
+    emmSummary$addColumnInfo(name = "lowerCI",  title = gettext("Lower"),    type = "number", overtitle = gettextf("%s%% CI", 100 * options[["marginalMeansCiWidth"]]), mi = mi("lower", level = options[["marginalMeansCiWidth"]]))
+    emmSummary$addColumnInfo(name = "upperCI",  title = gettext("Upper"),    type = "number", overtitle = gettextf("%s%% CI", 100 * options[["marginalMeansCiWidth"]]), mi = mi("upper", level = options[["marginalMeansCiWidth"]]))
   }
 
   if (options[["marginalMeansComparison"]]) {
-    emmSummary$addColumnInfo(name = "stat",   title = ifelse(colnames(emmTest)[ncol(emmTest) - 1] == "t.ratio", gettext("t"), gettext("z")), type = "number")
-    emmSummary$addColumnInfo(name = "pval",   title = gettext("p"),         type = "pvalue")
+    emmSummary$addColumnInfo(name = "stat",   title = ifelse(colnames(emmTest)[ncol(emmTest) - 1] == "t.ratio", gettext("t"), gettext("z")), type = "number", mi = mi("t"))
+    emmSummary$addColumnInfo(name = "pval",   title = gettext("p"),         type = "pvalue", mi = mi("p"))
     emmSummary$addFootnote(.emmMessageTestNull(options[["marginalMeansComparisonWith"]]), colNames = "pval")
   }
 
@@ -1063,6 +1120,7 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
 
 
 
+    emmSummary$mi(df = emmTable[i, "df"])
     emmSummary$addRows(tempRow)
   }
 
@@ -1110,12 +1168,12 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
                               options           = c("contrasts", "marginalMeansPAdjustment", "marginalMeansContrast"))
 
 
-  emmContrastSummary$addColumnInfo(name = "contrast", title = "",                  type = "string")
-  emmContrastSummary$addColumnInfo(name = "estimate", title = gettext("Estimate"), type = "number")
-  emmContrastSummary$addColumnInfo(name = "se",       title = gettext("SE"),       type = "number")
-  emmContrastSummary$addColumnInfo(name = "df",       title = gettext("df"),       type = "number")
-  emmContrastSummary$addColumnInfo(name = "stat",     title = gettext("z"),        type = "number")
-  emmContrastSummary$addColumnInfo(name = "pval",     title = gettext("p"),        type = "pvalue")
+  emmContrastSummary$addColumnInfo(name = "contrast", title = "",                  type = "string", mi = mi("id"))
+  emmContrastSummary$addColumnInfo(name = "estimate", title = gettext("Estimate"), type = "number", mi = mi("coef"))
+  emmContrastSummary$addColumnInfo(name = "se",       title = gettext("SE"),       type = "number", mi = mi("se"))
+  emmContrastSummary$addColumnInfo(name = "df",       title = gettext("df"),       type = "number", mi = mi("df"))
+  emmContrastSummary$addColumnInfo(name = "stat",     title = gettext("z"),        type = "number", mi = mi("t"))
+  emmContrastSummary$addColumnInfo(name = "pval",     title = gettext("p"),        type = "pvalue", mi = .glmContrastPoolingRole(options[["marginalMeansPAdjustment"]]))
 
   # Columns have been specified, show to user
   jaspResults[["emmContainer"]][["contrastsTable"]] <- emmContrastSummary
@@ -1141,26 +1199,11 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
 
   # take care of the scale
   if (selectedResponse) {
-    emmContrast <- try(
-      as.data.frame(
-        emmeans::contrast(
-          emmeans::regrid(emm),
-          contrs,
-          adjust = selectedPvalueAdjustment
-          )
-        )
-      )
-    } else {
-    emmContrast <- try(
-      as.data.frame(
-        emmeans::contrast(
-          emm,
-          contrs,
-          adjust = selectedPvalueAdjustment
-          )
-        )
-      )
+    contrastResult <- try(emmeans::contrast(emmeans::regrid(emm), contrs, adjust = selectedPvalueAdjustment))
+  } else {
+    contrastResult <- try(emmeans::contrast(emm, contrs, adjust = selectedPvalueAdjustment))
   }
+  emmContrast <- if (jaspBase::isTryError(contrastResult)) contrastResult else try(as.data.frame(contrastResult))
 
   if (jaspBase::isTryError(emmContrast)) {
     emmContrastSummary$setError(emmContrast)
@@ -1183,9 +1226,10 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
     emmContrastSummary$setColumnTitle("estimate", tempEstName)
 
 
+  rows <- list()
   for (i in 1:nrow(emmContrast)) {
 
-    tempRow <- list(
+    rows[[i]] <- list(
       contrast =  names(contrs)[i],
       estimate =  emmContrast[i, ncol(emmContrast) - 4],
       se       =  emmContrast[i, "SE"],
@@ -1194,16 +1238,24 @@ GeneralizedLinearModelInternal <- function(jaspResults, dataset = NULL, options,
       pval     =  emmContrast[i, "p.value"]
     )
 
-    emmContrastSummary$addFootnote(.messagePvalAdjustment(selectedPvalueAdjustment), colNames = "pval")
+    emmContrastSummary$addFootnote(.messagePvalAdjustment(selectedPvalueAdjustment), colNames = "pval", mi = FALSE)
 
     if (!selectedResponse)
       emmContrastSummary$addFootnote(gettext("Results are on the response scale."))
     else
       emmContrastSummary$addFootnote(gettext("Results are not on the response scale and might be misleading."))
 
-    emmContrastSummary$addRows(tempRow)
   }
+  emmContrastSummary$mi(comparisons = contrastResult)
+  emmContrastSummary$addRows(rows)
 
   return()
+}
+
+# The adjustment that emmeans uses for contrasts that are not all pairwise comparisons: Sidak instead of Tukey.
+.glmContrastPoolingRole <- function(adjustment) {
+  if (adjustment == "mvt")
+    return(mi("unavailable", reason = gettext("The multivariate-t adjustment has no pooling rule.")))
+  mi("p", adjust = if (adjustment == "tukey") "sidak" else adjustment)
 }
 

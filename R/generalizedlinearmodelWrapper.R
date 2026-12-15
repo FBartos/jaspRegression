@@ -134,6 +134,7 @@
 #' @param weights, Prior weights of the model. Mandatory when the binomial family is selected. In this case, the name changes to total Number of Trials, and the dependent variable now refers to the proportion of success (between 0 and 1).
 #' @param workingResponseVsLinearPredictorPlot, Displays a scatter plot of the model's working responses z against the predicted linear predictor values.
 #'    Defaults to \code{FALSE}.
+#' @param miPooling, Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.
 GeneralizedLinearModel <- function(
           data = NULL,
           version = "1",
@@ -201,7 +202,8 @@ GeneralizedLinearModel <- function(
           tolerance = FALSE,
           vif = FALSE,
           weights = list(types = list(), value = ""),
-          workingResponseVsLinearPredictorPlot = FALSE) {
+          workingResponseVsLinearPredictorPlot = FALSE,
+          miPooling = FALSE) {
 
    options <- mget(names(formals(sys.function())), envir = environment(), inherits = FALSE)
    options[["data"]] <- NULL

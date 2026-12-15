@@ -110,6 +110,15 @@ Form
 				CIField { name: "coefficientCiLevel" }
 			}
 		}
+
+		CheckBox
+		{
+			id: miPooling
+			name: "miPooling"
+			label: qsTr("Multiple-imputation pooling data")
+			info: qsTr("Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets.")
+			enabled: !input.firthSelected
+		}
 	}
 
 	Section
@@ -117,7 +126,7 @@ Form
 		title: qsTr("Diagnostics")
 		enabled: input.otherFamilyNotSelected
 
-		Common.OutlierComponent { id: outlierComponent}
+		Common.OutlierComponent { id: outlierComponent; allCasesForPooling: miPooling.checked }
 
 		Common.GlmResidualAnalysisPlotsComponent {}
 

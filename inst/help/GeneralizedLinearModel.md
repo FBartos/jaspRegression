@@ -60,6 +60,8 @@ The following table summarized the available distributions (also called families
   - Estimates: Ticked by default. This gives a table summarizing the model's parameter estimates, standard error around the parameter estimates, the test statistic (t or z), and the p-value.
   - Confidence intervals: Provide the confidence intervals around the parameter estimates. The level of the confidence intervals can be specified (default is 95%).
 
+- **Multiple-imputation pooling data.** Save the inputs needed to pool results across imputed datasets. Not available for Firth logistic regression. Run the same analysis and options once on each completed dataset, then supply those results to the pooling runner.
+
 #### Diagnostics
 - Analysis of Residuals: The following options provide visual diagnostics of the model assumptions based on residuals.
   - Deviance Residuals: Provide different types of diagnostic plots based on deviance residuals.

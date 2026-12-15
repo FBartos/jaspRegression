@@ -1,6 +1,8 @@
-# Multiple-imputation pooling of Linear Regression
+# Multiple-imputation pooling in jaspRegression
 
-With the option `miPooling`, Linear Regression can be run on every completed data set and pooled with `jaspBase::poolJaspAnalysis()`. [`mi-pooling.R`](mi-pooling.R) is a worked example that compares the results with mice. The [jaspBase guide](https://github.com/jasp-stats/jaspBase/blob/master/guides/mi-pooling.md) describes the pooling, and how tables are annotated for it.
+With the option `miPooling`, Linear Regression, Logistic Regression, Correlation and the Generalized Linear Model can be run on every completed data set and pooled with `jaspBase::poolJaspAnalysis()`. [`mi-pooling.R`](mi-pooling.R) is a worked example of Linear Regression that compares the results with mice. The [jaspBase guide](https://github.com/jasp-stats/jaspBase/blob/master/guides/mi-pooling.md) describes the pooling, and how tables are annotated for it. All four analyses need complete data and no bootstrapping.
+
+## Linear Regression
 
 | Table | Pooled results |
 |---|---|
@@ -15,3 +17,39 @@ With the option `miPooling`, Linear Regression can be run on every completed dat
 | Residuals statistics | Averages. SDs are roots of the average variance. |
 
 R, R² and the part and partial correlations are pooled only for unweighted models with an intercept. Pooling requires the Enter method, without bootstrapping or the response optimizer, and complete data.
+
+## Logistic Regression
+
+| Table | Pooled results |
+|---|---|
+| Model Summary | The ΔΧ² tests the terms that a model adds to the previous one, with D1 or with the likelihood-ratio version of D2. Not pooled: deviance, AIC, BIC and the pseudo R². |
+| Coefficients | Rubin's rules with complete-data degrees of freedom of infinity, as the tests are z tests. Odds ratios and their confidence intervals are transformed after pooling. The standardized estimates are averages. With robust standard errors the Wald statistic is left out, because the ordinary one does not use them. |
+| Multicollinearity | Not pooled. |
+| Confusion matrix and performance metrics | Averages. |
+| Casewise diagnostics | As in Linear Regression. |
+
+Pooling requires the Enter method.
+
+## Correlation
+
+| Quantity | Pooled results |
+|---|---|
+| Pearson's r, Spearman's ρ, Kendall's τ | Rubin's rules for Fisher's z, with the standard error that the analysis reports for the effect size. p and the confidence interval follow from the pooled z, so with identical data sets p can still differ from the t test or exact test of the ordinary table. JASP's standard error of Kendall's effect size is the one of τ itself; pooling converts it to the Fisher z scale. |
+| Partial correlations | Pearson's r as above, without a confidence interval. Spearman and Kendall without a test, because the analysis has no standard error for them. |
+| One-sided alternatives | The correlations only. |
+| Covariance | Average. |
+| Assumption checks | Not pooled. |
+
+## Generalized Linear Model
+
+| Table | Pooled results |
+|---|---|
+| Model Summary | Tests of H₁ against H₀, with D1 or with the likelihood-ratio version of D2. Not pooled: deviance, AIC and BIC. |
+| Model Fit | Not pooled. |
+| Coefficients | Rubin's rules. The confidence intervals are based on the pooled standard errors. The ordinary ones are profile-likelihood intervals. |
+| Estimated marginal means | On the scale of the link, then transformed back. |
+| Contrasts | On the scale of the table. The p-values are adjusted after pooling. Not available: the multivariate-t adjustment. |
+| Multicollinearity, largest residuals | Not pooled. |
+| Casewise diagnostics | As in Linear Regression. |
+
+Multinomial and ordinal models are included. Firth logistic regression is not, because its tests and intervals are based on the penalized likelihood.

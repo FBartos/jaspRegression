@@ -71,10 +71,13 @@ GeneralizedLinearModel(
   tolerance = FALSE,
   vif = FALSE,
   weights = list(types = list(), value = ""),
-  workingResponseVsLinearPredictorPlot = FALSE
+  workingResponseVsLinearPredictorPlot = FALSE,
+  miPooling = FALSE
 )
 }
 \arguments{
+\item{miPooling}{Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets. Defaults to \code{FALSE}.}
+
 \item{coefficientCi, }{Provide the confidence intervals around the parameter estimates. The level of the confidence intervals can be specified (default is 95%).
 Defaults to \code{FALSE}.}
 

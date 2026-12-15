@@ -44,10 +44,13 @@ Correlation(
   significanceReport = TRUE,
   spearman = FALSE,
   variables = list(types = list(), value = list()),
-  vovkSellke = FALSE
+  vovkSellke = FALSE,
+  miPooling = FALSE
 )
 }
 \arguments{
+\item{miPooling}{Store the standard errors of the correlations for pooling results across imputed datasets. Defaults to \code{FALSE}.}
+
 \item{ci, }{Confidence intervals for the population correlation (available only for the Pearson correlation). The default is set at 95%, but this percentage can be adjusted. Additionally, you can set up bootstrap estimation, using 1000 replications by default but it can be modified to your desired number.
 Defaults to \code{FALSE}.}
 

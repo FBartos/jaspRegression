@@ -37,8 +37,10 @@ Form
         AssignedVariablesList { name: "dependent";	title: qsTr("Dependent Variable"); info: qsTr("The variable of interest. This is also called the outcome variable. In case of multiple dependent variables, specify the order in which the predictors are entered into the model i.e., hierarchical regression analysis. A block of one or more predictors represents one step in the hierarchy.")	; allowedColumns: ["nominal"]; singleVariable: true	}
 		DropDown
 		{
+			id: regressionMethod
 			name: "method"
 			label: qsTr("Method")
+			enabled: !miPooling.checked
 			info: qsTr("Specify the method for entering predictors into the model. For the Enter method, predictors are added as specified in the Model tab. With Forward, Backward, or Stepwise methods, predictors assigned to Model 1 are treated as candidate variables that can be added to or removed from the model based on AIC. Predictors assigned to Model 0 are forced into the model and remain in all steps, regardless of AIC.")
 			values: [
 				{ label: qsTr("Enter"),	info: qsTr("All predictors are entered into the models as specified in the Model tab.")	, value: "enter"},
@@ -115,6 +117,7 @@ Form
                 CheckBox
                 {
                     id: bootstrapping
+                    enabled: !miPooling.checked
                     name: "coefficientBootstrap"; label: qsTr("From"); info: qsTr("By selecting this option, bootstrapped estimation is applied. By default, the number of replications is set to 5000. This can be changed into the desired number.")
                     childrenOnSameRow: true
                     IntegerField
@@ -155,7 +158,16 @@ Form
 			CheckBox { name: "hMeasure";		label: qsTr("H-measure"); info: qsTr("A more theoretically robust and advanced alternative to the AUC.")			}
         }
 	
-		Common.OutlierComponent { id: outlierComponent}
+		CheckBox
+		{
+			id: miPooling
+			name: "miPooling"
+			label: qsTr("Multiple-imputation pooling data")
+			info: qsTr("Store coefficient estimates, their covariance matrices, and model hypotheses for pooling results across imputed datasets.")
+			enabled: regressionMethod.currentValue === "enter" && !bootstrapping.checked
+		}
+
+		Common.OutlierComponent { id: outlierComponent; allCasesForPooling: miPooling.checked }
 
 
 	}

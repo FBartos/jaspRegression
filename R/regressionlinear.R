@@ -647,7 +647,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     columns <- .linregParameterColumns(model, c("model", "name"), includeIntercept = FALSE)
     for (term in names(columns$fields))
       covMatTable$addColumnInfo(name = columns$fields[[term]], title = columns$titles[[term]], type = "number",
-                                mi = mi("cov", term = decodeColNames(term)))
+                                mi = mi("cov", term = term))
     .linregAddInterceptNotShownFootnote(covMatTable, model, options)
     .linregFillCoefficientsCovarianceMatrixTable(covMatTable, model, options, columns)
   }
@@ -672,7 +672,8 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   collDiagTable <- createJaspTable(gettext("Collinearity Diagnostics"))
   collDiagTable$dependOn("collinearityDiagnostic")
   collDiagTable$position <- position
-  collDiagTable$mi(scaledCrossproduct = function(fit) crossprod(.linregGetScaledPredictorMatrix(fit)))
+  collDiagTable$mi(title = gettext("Collinearity diagnostics of the combined design"),
+                   scaledCrossproduct = function(fit) crossprod(.linregGetScaledPredictorMatrix(fit)))
 
   collDiagTable$addColumnInfo(name = "model",      title = gettext("Model"),           type = "string", combine = TRUE, mi = mi("model"))
   collDiagTable$addColumnInfo(name = "dimension",  title = gettext("Dimension"),       type = "integer", mi = mi("id"))
@@ -685,7 +686,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     for (term in names(columns$fields))
       collDiagTable$addColumnInfo(name = columns$fields[[term]], title = columns$titles[[term]], type = "number",
                                   format = "number", overtitle = gettext("Variance Proportions"),
-                                  mi = mi("varianceProportion", term = decodeColNames(term)))
+                                  mi = mi("varianceProportion", term = term))
     .linregAddInterceptNotShownFootnote(collDiagTable, model, options)
     .linregFillCollinearityDiagnosticsTable(collDiagTable, model, options, columns$fields)
   }
@@ -1932,12 +1933,6 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
     newVar <- newVar * dataset[[terms[i]]]
 
   return(newVar)
-}
-
-.linregGetPredictorColumnNames <- function(model, modelTerms) {
-  usedPredictors  <- unique(unlist(lapply(model, function(x) x$predictors)))
-  allpredictors   <- .linregGetPredictors(modelTerms)
-  return(intersect(allpredictors, usedPredictors)) # ensures that the terms appear in the covariance matrix like they appear in the model terms box
 }
 
 .linregGetParameterNames <- function(model) {

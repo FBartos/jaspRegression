@@ -59,10 +59,85 @@ test_that("Linear Regression tables are pooled", {
 
   # the covariances are those of the pooled estimates
   covariance <- pooled$modelContainer_coeffCovMatrixTable
-  expect_equal(sqrt(covariance$wt[1L]), expected$std.error[2L])
+  total      <- function(fits) Reduce(`+`, lapply(fits, vcov)) / 4 + (1 + 1 / 4) * cov(t(vapply(fits, coef, coef(fits[[1L]]))))
+  upper      <- total(large$analyses)[-1L, -1L]
+  upper[lower.tri(upper)] <- NA
+  expect_equal(unname(as.matrix(covariance[2:4, -(1:2)])), unname(upper))
+  expect_equal(unlist(covariance[1L, -(1:2)], use.names = FALSE), c(total(small$analyses)["wt", "wt"], NA, NA))
+
+  # the collinearity of the stacked scaled designs
+  stacked <- svd(do.call(rbind, lapply(large$analyses, function(fit) scale(model.matrix(fit), FALSE, sqrt(colSums(model.matrix(fit)^2))))) / 2)
+  shares  <- t(stacked$v^2) / stacked$d^2
+  collinearity <- pooled$modelContainer_collinearityTable[3:6, ]
+  expect_equal(collinearity$dimension, as.character(1:4))
+  expect_equal(collinearity$eigenvalue, stacked$d^2)
+  expect_equal(unname(as.matrix(collinearity[5:8])), unname(sweep(shares, 2L, colSums(shares), "/")))
+
+  # the likelihood version
+  likelihood <- jaspBase::poolJaspResults(runs, runs[[1L]], modelComparison = "likelihood")$modelContainer_summaryTable
+  expect_equal(unlist(likelihood[2L, c("Fc", "df1", "df2", "p")], use.names = FALSE), as.numeric(mice::D2(large, small, use = "likelihood")$result[1L, 1:4]))
 
   cooks <- vapply(miCars, function(data) cooks.distance(lm(mpg ~ wt + cyl, data)), numeric(32))
   expect_equal(pooled$modelContainer_influenceTable$cooksDistance, unname(rowMeans(cooks)))
+  expect_equal(pooled$modelContainer_influenceTable$caseN, as.character(1:32))
+})
+
+test_that("weighted regression and regression without intercept are pooled", {
+  skip_if_not_installed("mice")
+  data <- lapply(miCars, transform, weight = rep(1:4, 8))
+  fit  <- list(
+    weighted    = list(formula = mpg ~ wt + hp,     settings = list(weights = ~ weight)),
+    noIntercept = list(formula = mpg ~ wt + hp - 1, settings = list(interceptTerm = FALSE))
+  )
+  for (name in names(fit)) {
+    runs   <- lapply(data, function(data) do.call(miRegression, c(list(data, dependent = ~ mpg, covariates = ~ wt + hp, fChange = TRUE, rSquaredChange = TRUE,
+      modelTerms = list(list(name = "model0", title = "All", components = list("wt", "hp")))), fit[[name]]$settings)))
+    pooled <- jaspBase::poolJaspResults(runs, runs[[1L]])
+    expect_null(attr(pooled, "tableErrors"), info = name)
+    fits   <- lapply(data, function(data) if (name == "weighted") lm(fit[[name]]$formula, data, weights = weight) else lm(fit[[name]]$formula, data))
+    expect_equal(unname(as.matrix(pooled$modelContainer_coeffTable[c("unstandCoeff", "SE", "t", "p")])),
+                 unname(as.matrix(summary(mice::pool(mice::as.mira(fits)))[c("estimate", "std.error", "statistic", "p.value")])), info = name)
+    expect_true(all(is.na(pooled$modelContainer_summaryTable$R2)), info = name)
+    expect_true(is.finite(pooled$modelContainer_summaryTable$Fc), info = name)
+  }
+})
+
+test_that("a model with only an intercept keeps its summary", {
+  runs   <- lapply(miCars, miRegression, dependent = ~ mpg, modelTerms = list(list(name = "model0", title = "Intercept", components = list())), rSquaredChange = TRUE, fChange = TRUE)
+  pooled <- jaspBase::poolJaspResults(runs, runs[[1L]])
+  expect_null(attr(pooled, "tableErrors"))
+  expect_equal(pooled$modelContainer_summaryTable$RMSE, sqrt(mean(vapply(miCars, function(data) var(data$mpg), 0))))
+})
+
+test_that("level 1 of factor g is not confused with the covariate g1", {
+  skip_if_not_installed("mice")
+  set.seed(11)
+  data   <- data.frame(g = factor(rep(0:1, 20)), g1 = rnorm(40))
+  data   <- lapply(1:4, function(i) transform(data, y = 2 * (g == "1") + g1 / 10 + rnorm(40)))
+  runs   <- lapply(data, miRegression, dependent = ~ y, covariates = ~ g1, factors = ~ g, fChange = TRUE, covarianceMatrix = TRUE, collinearityDiagnostic = TRUE,
+                   residualCasewiseDiagnostic = TRUE, dfbetas = TRUE, modelTerms = list(list(name = "model0", title = "All", components = list("g", "g1"))))
+  pooled <- jaspBase::poolJaspResults(runs, runs[[1L]])
+  # the ordinary influence table has one column DFBETAS_g1 for both
+  expect_identical(names(attr(pooled, "tableErrors")), "modelContainer_influenceTable")
+  expect_match(attr(pooled, "tableErrors"), "have the name DFBETAS_g1")
+  # lm() gives both coefficients the name g1, which mice cannot tell apart either
+  fits   <- mice::as.mira(lapply(data, function(data) lm(y ~ g + other, transform(data, other = g1))))
+  null   <- mice::as.mira(lapply(data, function(data) lm(y ~ 1, data)))
+  test   <- as.numeric(mice::D1(fits, null)$result[1L, 1:4])
+  expect_equal(unlist(pooled$modelContainer_summaryTable[c("Fc", "df1", "df2", "p")], use.names = FALSE), test)
+  expect_equal(pooled$modelContainer_coeffTable$SE, summary(mice::pool(fits))$std.error)
+  collinearity <- as.matrix(pooled$modelContainer_collinearityTable[-(1:4)])
+  expect_false(isTRUE(all.equal(collinearity[, 2L], collinearity[, 3L])))
+})
+
+test_that("a threshold percentage does not replace the diagnostic of another variable", {
+  data    <- lapply(miCars, function(data) data.frame(y = data$mpg, x = data$wt, x_threshold = data$hp))
+  runs    <- lapply(data, miRegression, dependent = ~ y, covariates = ~ x + x_threshold, residualCasewiseDiagnostic = TRUE, dfbetas = TRUE,
+                    modelTerms = list(list(name = "model0", title = "All", components = list("x", "x_threshold"))))
+  pooled  <- jaspBase::poolJaspResults(runs, runs[[1L]])$modelContainer_influenceTable
+  dfbetas <- vapply(data, function(data) dfbetas(lm(y ~ x + x_threshold, data))[, "x_threshold"], numeric(32))
+  expect_equal(pooled$DFBETAS_x_threshold, unname(rowMeans(dfbetas)))
+  expect_false(anyDuplicated(names(pooled)) > 0L)
 })
 
 test_that("pooling data do not change the Linear Regression tables", {
@@ -92,8 +167,11 @@ test_that("predictor names cannot be confused with table columns", {
   expect_identical(vapply(shown, `[[`, "", "title"), fields)
   expect_false(any(duplicated(columns)) || any(c("model", "name") %in% columns))
   expect_equal(unlist(native$modelContainer_coeffCovMatrixTable$data[[1L]][columns], use.names = FALSE), unname(vcov(fit)["x1", -1L]))
-  for (id in c("modelContainer_coeffCovMatrixTable", "modelContainer_collinearityTable", "modelContainer_influenceTable"))
-    expect_equal(lapply(report[[id]]$data, `[[`, "name"), lapply(native[[id]]$data, `[[`, "name"))
+  for (table in list(c("modelContainer_coeffCovMatrixTable", "name"), c("modelContainer_collinearityTable", "dimension"), c("modelContainer_influenceTable", "caseN"))) {
+    rows <- lapply(native[[table[1L]]]$data, `[[`, table[2L])
+    expect_false(any(vapply(rows, is.null, NA)))
+    expect_equal(lapply(report[[table[1L]]]$data, `[[`, table[2L]), rows)
+  }
 })
 
 test_that("options and data that cannot be pooled are refused", {

@@ -23,7 +23,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
   if (ready) {
     nCases <- nrow(dataset)
     dataset <- .linregReadDataset(dataset, options)
-    if (isTRUE(options$miPooling))
+    if (jaspBase::isCapturingMi())
       .linregCheckPoolingOptions(options, nCases, nrow(dataset))
     options <- .encodeModelTerms(options, dataset)
     .linregCheckErrors(dataset, options)
@@ -1552,7 +1552,7 @@ RegressionLinearInternal <- function(jaspResults, dataset = NULL, options) {
       part    = direction * sqrt(sr2),
       partial = direction * sqrt(pr2)
     )
-    if (isTRUE(options$miPooling)) {
+    if (jaspBase::isCapturingMi()) {
       droppedDf <- fit$rank - newFit$rank
       scale <- if (is.na(coefficient)) "magnitude" else "signed"
       if (droppedDf == 0L) scale <- "redundant"

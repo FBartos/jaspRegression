@@ -126,8 +126,12 @@ test_that("level 1 of factor g is not confused with the covariate g1", {
   test   <- as.numeric(mice::D1(fits, null)$result[1L, 1:4])
   expect_equal(unlist(pooled$modelContainer_summaryTable[c("Fc", "df1", "df2", "p")], use.names = FALSE), test)
   expect_equal(pooled$modelContainer_coeffTable$SE, summary(mice::pool(fits))$std.error)
-  collinearity <- as.matrix(pooled$modelContainer_collinearityTable[-(1:4)])
-  expect_false(isTRUE(all.equal(collinearity[, 2L], collinearity[, 3L])))
+  stacked <- svd(do.call(rbind, lapply(fits$analyses, function(fit) scale(model.matrix(fit), FALSE, sqrt(colSums(model.matrix(fit)^2))))) / 2)
+  shares  <- t(stacked$v^2) / stacked$d^2
+  expect_equal(unname(as.matrix(pooled$modelContainer_collinearityTable[-(1:4)])), unname(sweep(shares, 2L, colSums(shares), "/")))
+  total   <- Reduce(`+`, lapply(fits$analyses, vcov)) / 4 + (1 + 1 / 4) * cov(t(vapply(fits$analyses, coef, numeric(3))))
+  covariance <- unname(as.matrix(pooled$modelContainer_coeffCovMatrixTable[-(1:2)]))
+  expect_equal(covariance[upper.tri(covariance, diag = TRUE)], unname(total[-1L, -1L])[upper.tri(covariance, diag = TRUE)])
 })
 
 test_that("a threshold percentage does not replace the diagnostic of another variable", {

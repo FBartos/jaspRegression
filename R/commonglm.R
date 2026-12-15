@@ -907,7 +907,7 @@
     }
   }
 
-  if (isTRUE(options$miPooling))
+  if (jaspBase::isCapturingMi())
     index <- seq.int(nrow(influenceResData))
   else if (options$residualCasewiseDiagnosticType == "cooksDistance")
     index <- which(abs(influenceResData[["cooksDistance"]]) > options$residualCasewiseDiagnosticCooksDistanceThreshold)
